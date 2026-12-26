@@ -79,6 +79,20 @@ If nobody in the server has set an alert channel yet, the bot says so when the w
 
 The first check of a new watch is silent. It only notes what is listed at that moment. Alerts arrive for cars listed after that.
 
+### Adding many at once, from the computer
+
+The dropdowns suit one watch and are slow for twenty. On the computer that runs the bot, this line adds a watch for each model named:
+
+```text
+jdm-auction-radar watch add --server 123456789012345678 --make Nissan --model "Skyline GT-R" --model Silvia --model "Fairlady Z"
+```
+
+- `--server` is the server's ID. `jdm-auction-radar watch list` prints every server that has watches, by ID.
+- `--model` takes a model as the catalogue names it (`Skyline GT-R`) or as its identifier (`skyline_gt_r`). Repeat it for each model. `all` watches every model of the make.
+- A model the server already watches is left as it is. A model that no site switched on in `config.toml` lists is not added, and the command says so.
+
+These watches can be paused, limited and removed with the `/watch` commands like any other.
+
 ### `/watch list [page]`
 
 Lists the server's watches, eight per page, with their limits, whether they are paused, and how many matches each has had.

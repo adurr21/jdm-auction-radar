@@ -7,6 +7,8 @@
 //! jdm-auction-radar scan       check every site once and print the alerts
 //! jdm-auction-radar probe      look up one model on the sites
 //! jdm-auction-radar catalog sync   rebuild the make/model catalogue
+//! jdm-auction-radar watch add     add watches outside Discord, many at once
+//! jdm-auction-radar watch list    print a server's watches
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -54,6 +56,11 @@ enum Command {
         #[command(subcommand)]
         action: CatalogAction,
     },
+    /// Add watches outside Discord, many at once, or list them.
+    Watch {
+        #[command(subcommand)]
+        action: WatchAction,
+    },
 }
 
 #[derive(Args)]
@@ -92,6 +99,32 @@ enum CatalogAction {
     },
 }
 
+#[derive(Subcommand)]
+enum WatchAction {
+    /// Add a watch for each model given. Meant for adding many at once.
+    Add(AddWatches),
+    /// Print the watches of one server, or of every server.
+    List {
+        /// The Discord server (its ID). Left out: every server.
+        #[arg(long)]
+        server: Option<u64>,
+    },
+}
+
+#[derive(Args)]
+struct AddWatches {
+    /// The Discord server to add the watches to (its ID).
+    #[arg(long)]
+    server: u64,
+    /// The make, as the catalogue names it or as its identifier: Nissan, nissan.
+    #[arg(long)]
+    make: String,
+    /// A model of the make, by name (Skyline GT-R) or by identifier (skyline_gt_r).
+    /// Repeat the option for each model. `all` watches every model of the make.
+    #[arg(long, required = true)]
+    model: Vec<String>,
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -110,6 +143,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Scan => scan(&cli.config).await,
         Command::Probe(args) => run_probe(&cli.config, &args).await,
         Command::Catalog { action } => catalog(action).await,
+        Command::Watch { action } => watch_command(&cli.config, action).await,
     };
     // Configuration problems are common and expected; print them plainly.
     match result {
@@ -218,6 +252,64 @@ async fn scan(config_path: &Path) -> anyhow::Result<()> {
                 "{source}: {} searches, {} listings seen, {} new, {} alerts",
                 result.searches, result.listings_seen, result.new_listings, result.alerts
             ),
+        }
+    }
+    Ok(())
+}
+
+/// `watch add` and `watch list`: watches outside Discord.
+async fn watch_command(config_path: &Path, action: WatchAction) -> anyhow::Result<()> {
+    let base_dir = base_dir(config_path);
+    let config = load_config(config_path)?;
+    let store = open_store(&config, &base_dir).await?;
+    match action {
+        WatchAction::Add(args) => {
+            let enabled: Vec<SourceKind> = SourceKind::ALL
+                .iter()
+                .copied()
+                .filter(|kind| config.source(kind.key()).enabled)
+                .collect();
+            let outcomes = jdm_auction_radar::batch::add(
+                &store,
+                &Catalog::built_in(),
+                &enabled,
+                args.server,
+                &args.make,
+                &args.model,
+            )
+            .await?;
+            let mut missing = 0usize;
+            for outcome in &outcomes {
+                println!("{outcome}");
+                if matches!(outcome, jdm_auction_radar::batch::Outcome::NotAdded(_)) {
+                    missing += 1;
+                }
+            }
+            if missing > 0 {
+                bail!("{missing} of {} models could not be added", outcomes.len());
+            }
+        }
+        WatchAction::List { server } => {
+            let servers: Vec<u64> = match server {
+                Some(server) => vec![server],
+                None => store.servers().await?,
+            };
+            if servers.is_empty() {
+                println!("No server has watches yet.");
+            }
+            for server in servers {
+                let watches = store.watches_for_guild(server).await?;
+                println!("Server {server}: {} watches", watches.len());
+                for watch in &watches {
+                    let state = if watch.enabled { "" } else { " (paused)" };
+                    println!(
+                        "  #{}  {}{state}  {} found",
+                        watch.id,
+                        watch.label(),
+                        watch.match_count
+                    );
+                }
+            }
         }
     }
     Ok(())
@@ -373,30 +465,14 @@ async fn run_probe(config_path: &Path, probe: &Probe) -> anyhow::Result<()> {
     let _ = config_path;
     let catalog = Catalog::built_in();
     let make = catalog
-        .makes()
-        .iter()
-        .find(|make| make.name.eq_ignore_ascii_case(probe.make.trim()))
-        .or_else(|| {
-            catalog
-                .makes()
-                .iter()
-                .find(|make| make.id == probe.make.trim().to_lowercase())
-        })
+        .find(&probe.make)
         .with_context(|| format!("no make called `{}` in the catalogue", probe.make))?;
     let model: Option<&jdm_auction_radar::catalog::Model> =
         if probe.model.eq_ignore_ascii_case("all") {
             None
         } else {
-            let wanted = probe.model.trim().to_lowercase();
             Some(
-                make.models
-                    .iter()
-                    .find(|model| model.name.to_lowercase() == wanted || model.id == wanted)
-                    .or_else(|| {
-                        make.models
-                            .iter()
-                            .find(|model| model.spellings().contains(&wanted))
-                    })
+                make.find_model(&probe.model)
                     .with_context(|| format!("no {} model called `{}`", make.name, probe.model))?,
             )
         };

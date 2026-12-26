@@ -59,6 +59,16 @@ impl Make {
         self.source_ids.get(source_key).map(String::as_str)
     }
 
+    /// A model of this make by its identifier (`supra`), by its name in any
+    /// letter case (`Supra`) or by another spelling of it (`GT R` for `GT-R`).
+    #[must_use]
+    pub fn find_model(&self, text: &str) -> Option<&Model> {
+        let wanted = text.trim().to_lowercase();
+        self.models
+            .iter()
+            .find(|model| model.id == wanted || model.spellings().contains(&wanted))
+    }
+
     /// Models that at least one of the given sources can search.
     pub fn models_on_sources<'a>(
         &'a self,
@@ -334,6 +344,16 @@ impl Catalog {
         self.make_index
             .get(make_id)
             .map(|&position| &self.makes[position])
+    }
+
+    /// A make by identifier (`toyota`) or by its name in any letter case
+    /// (`Toyota`, `TOYOTA`).
+    #[must_use]
+    pub fn find(&self, text: &str) -> Option<&Make> {
+        let wanted = text.trim();
+        self.makes
+            .iter()
+            .find(|make| make.id == wanted || make.name.eq_ignore_ascii_case(wanted))
     }
 
     /// A make and one of its models.

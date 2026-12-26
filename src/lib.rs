@@ -13,8 +13,10 @@
 //! * [`scanner`] — the polling loop that ties everything together
 //! * [`discord`] — slash commands, dropdowns and the gateway connection
 //! * [`config`] — the `config.toml` file
+//! * [`batch`] — adding many watches to a server outside Discord
 
 pub mod alert;
+pub mod batch;
 pub mod catalog;
 pub mod catalog_sync;
 pub mod config;

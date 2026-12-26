@@ -402,6 +402,23 @@ impl Store {
         rows.iter().map(watch_from_row).collect()
     }
 
+    /// The servers the database knows: every server that has settings or a
+    /// watch, each once, by ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database cannot be read.
+    pub async fn servers(&self) -> Result<Vec<u64>, StoreError> {
+        let rows = sqlx::query("SELECT guild_id FROM guild_settings ORDER BY guild_id")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|err| StoreError::new("reading servers", err))?;
+        let ids: Result<Vec<i64>, sqlx::Error> =
+            rows.iter().map(|row| row.try_get::<i64, _>(0)).collect();
+        let ids = ids.map_err(|err| StoreError::new("reading servers", err))?;
+        Ok(ids.into_iter().filter_map(desnowflake).collect())
+    }
+
     /// Pauses or resumes a watch. Returns `false` when the watch does not
     /// belong to that server.
     ///
@@ -992,5 +1009,19 @@ mod tests {
         let saved = store.watch(watch.id).await.unwrap().unwrap();
         assert_eq!(saved.guild_id, guild);
         assert_eq!(saved.role_id, Some(777_777_777_777_777_777));
+    }
+
+    #[tokio::test]
+    async fn servers_are_listed_once_each_by_id() {
+        let store = store().await;
+        let big = 1_234_567_890_123_456_789_u64;
+        store
+            .set_guild_setting(5, GuildSetting::AlertChannel(Some(9)))
+            .await
+            .unwrap();
+        for (make, model) in [("toyota", "supra"), ("nissan", "skyline")] {
+            store.create_watch(&draft(big, make, model)).await.unwrap();
+        }
+        assert_eq!(store.servers().await.unwrap(), [5, big]);
     }
 }
