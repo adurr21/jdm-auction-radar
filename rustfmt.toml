@@ -1,0 +1,2 @@
+# Pin the formatting style so every toolchain formats imports the same way.
+style_edition = "2024"

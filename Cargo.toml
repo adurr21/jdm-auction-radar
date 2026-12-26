@@ -1,0 +1,46 @@
+[package]
+name = "jdm-auction-radar"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+description = "A local Discord bot that watches Japanese vehicle listing sites and alerts your server when a matching car appears."
+publish = false
+
+[[bin]]
+name = "jdm-auction-radar"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+fastrand = "2"
+humantime = "2"
+poise = "0.7.1"
+regex-lite = "0.1"
+reqwest = { version = "0.13", features = ["json", "gzip", "brotli", "deflate", "cookies"] }
+scraper = "0.29"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serenity = "0.12.5"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "sqlite-bundled", "sqlite-unlock-notify", "macros", "migrate"] }
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "sync", "fs"] }
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }
+tokio-tungstenite = "0.30"
+wiremock = "0.6"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"

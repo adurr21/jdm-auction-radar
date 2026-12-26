@@ -1,0 +1,11 @@
+# Build output
+/target/
+
+# Local configuration and data (copy config.example.toml to config.toml)
+/config.toml
+/data/
+/secrets/
+
+# Logs and environment files
+*.log
+.env
