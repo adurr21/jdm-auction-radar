@@ -738,7 +738,7 @@ pub async fn status(ctx: Context<'_>) -> Result<(), BoxError> {
 #[poise::command(
     slash_command,
     guild_only,
-    rename = "scan now",
+    rename = "scan",
     default_member_permissions = "MANAGE_GUILD",
     required_permissions = "MANAGE_GUILD"
 )]
@@ -823,4 +823,60 @@ pub(super) fn reply(view: &View) -> serenity::CreateInteractionResponse {
             .content(&view.content)
             .components(view.rows.clone()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    /// Discord's rule for command and option names: 1 to 32 characters of
+    /// lower-case letters, digits, `-` or `_`, in any script. Spaces are not
+    /// allowed, and Discord refuses the whole set of commands over one bad name.
+    fn name_problem(name: &str) -> Option<String> {
+        let count = name.chars().count();
+        if !(1..=32).contains(&count) {
+            return Some(format!("`{name}` has {count} characters"));
+        }
+        let bad = name
+            .chars()
+            .find(|c| !(c.is_lowercase() || c.is_ascii_digit() || *c == '-' || *c == '_'));
+        bad.map(|c| format!("`{name}` contains `{c}`"))
+    }
+
+    fn check_options(prefix: &str, options: &Value, problems: &mut Vec<String>) {
+        for option in options.as_array().unwrap_or(&Vec::new()) {
+            let name = option["name"].as_str().unwrap_or_default();
+            if let Some(problem) = name_problem(name) {
+                problems.push(format!("{prefix}: {problem}"));
+            }
+            let description = option["description"].as_str().unwrap_or_default();
+            if description.is_empty() || description.chars().count() > 100 {
+                problems.push(format!(
+                    "{prefix}: option `{name}` needs a description of at most 100 characters"
+                ));
+            }
+            check_options(&format!("{prefix} {name}"), &option["options"], problems);
+        }
+    }
+
+    #[test]
+    fn every_command_and_option_name_follows_discords_rule() {
+        let sent_to_discord = poise::builtins::create_application_commands(&commands());
+        let json = serde_json::to_value(&sent_to_discord).expect("serialises");
+        let mut problems = Vec::new();
+        for command in json.as_array().expect("commands") {
+            let name = command["name"].as_str().unwrap_or_default();
+            if let Some(problem) = name_problem(name) {
+                problems.push(problem);
+            }
+            check_options(name, &command["options"], &mut problems);
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
+        assert_eq!(
+            sent_to_discord.len(),
+            6,
+            "help, config, watch, test-alert, status and scan"
+        );
+    }
 }

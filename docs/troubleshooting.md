@@ -20,7 +20,7 @@ Discord could not be reached, or the token is not a bot token. Run `jdm-auction-
 
 ## The bot is online but commands are missing
 
-- Give Discord a moment after the bot first starts. Commands registered for all servers can take up to an hour to show up the first time.
+- The bot registers its commands directly in every server it is a member of when it starts, so they appear there at once. If you added the bot to your server while it was already running, restart the bot. Otherwise Discord can take up to an hour to show commands registered for all servers.
 - An administrator can run `/config sync` in your server. This registers the commands for your server at once.
 - The bot needs the `applications.commands` scope when it is added. If it was added with `bot` only, remove it and add it again with the invite link from the README.
 - Type `/` and look for the bot's picture next to the command names. Discord only shows the commands of bots that are online.
@@ -32,7 +32,7 @@ Work through this list in order.
 1. **Is a site switched on?** `/status` lists the sites. If it says none are enabled, edit `config.toml` and restart the bot.
 2. **Is the alert channel set?** `/config show` shows the channel. If there is none, an administrator runs `/config channel`.
 3. **Can the bot post there?** Run `/test-alert`. It posts a sample alert, or says why it could not.
-4. **Did a check happen since the car was listed?** `/status` shows when the next check is due. `/scan now` checks at once.
+4. **Did a check happen since the car was listed?** `/status` shows when the next check is due. `/scan` checks at once.
 5. **Is the watch active?** `/watch list` shows whether a watch is paused.
 6. **Do the limits allow the car?** `/watch show` shows a watch's limits.
 7. **Is the site's check failing?** `/status` shows it in bold when a site could not be read, with the reason.

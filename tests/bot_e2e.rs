@@ -114,14 +114,7 @@ async fn the_bot_comes_online_and_registers_its_commands() {
         .collect();
     assert_eq!(
         names,
-        [
-            "help",
-            "config",
-            "watch",
-            "test-alert",
-            "status",
-            "scan now"
-        ]
+        ["help", "config", "watch", "test-alert", "status", "scan"]
     );
     assert_eq!(
         registered
@@ -585,7 +578,7 @@ async fn help_and_status_answer() {
     );
 
     // The check takes a moment, so the bot says so first ...
-    let scan = run_command(&fake, 3, "scan now", json!([])).await;
+    let scan = run_command(&fake, 3, "scan", json!([])).await;
     assert_eq!(scan["type"], 5, "a deferred answer");
     // ... and reports with a follow-up message.
     let followup = fake
@@ -638,4 +631,29 @@ async fn the_list_pages_through_watches() {
         button_ids(&first).is_empty(),
         "one page needs no paging buttons"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_bot_stops_with_the_reason_when_discord_rejects_its_commands() {
+    // Discord refuses a command set that contains one invalid name. The bot
+    // must then stop and say why, not stay online with no working commands.
+    let fake = FakeDiscord::start_with(CommandRegistration::Rejected).await;
+    let dir = tempfile::tempdir().expect("a folder for the database");
+    let store = Store::open(&dir.path().join("radar.db"))
+        .await
+        .expect("database");
+    let http = discord::http_client("test-token", Some(&fake.rest.uri()));
+    let bot = discord::run(http, store, Catalog::built_in(), config());
+
+    let outcome = tokio::time::timeout(WAIT, bot)
+        .await
+        .expect("the bot stops by itself");
+    let reason = outcome
+        .expect_err("a refused start is an error")
+        .to_string();
+    assert!(
+        reason.contains("caused by"),
+        "the cause is part of the reason: {reason}"
+    );
+    assert!(reason.contains("Invalid Form Body"), "{reason}");
 }

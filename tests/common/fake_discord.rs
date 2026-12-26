@@ -37,10 +37,24 @@ pub struct FakeDiscord {
     sequence: Arc<std::sync::atomic::AtomicU64>,
 }
 
+/// What the fake answers when the bot registers its slash commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandRegistration {
+    /// The commands are accepted.
+    Accepted,
+    /// Discord refuses them, as it does over an invalid command name.
+    Rejected,
+}
+
 impl FakeDiscord {
-    /// Starts the REST API and the gateway, and waits for nothing: the bot
-    /// connects later.
+    /// Starts the REST API and the gateway, which accept the bot's commands.
     pub async fn start() -> Arc<Self> {
+        Self::start_with(CommandRegistration::Accepted).await
+    }
+
+    /// Starts the REST API and the gateway with a choice about command
+    /// registration.
+    pub async fn start_with(registration: CommandRegistration) -> Arc<Self> {
         let rest = MockServer::start().await;
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -100,14 +114,26 @@ impl FakeDiscord {
             from_bot,
             sequence,
         });
-        fake.serve_api(&gateway_url).await;
+        fake.serve_api(&gateway_url, registration).await;
         fake
     }
 
     /// Answers the REST calls the bot makes when it comes online and runs
     /// commands. Anything else gets a 404, which the bot reports as an error
     /// and the test notices as a missing request.
-    async fn serve_api(&self, gateway_url: &str) {
+    async fn serve_api(&self, gateway_url: &str, registration: CommandRegistration) {
+        let (commands_status, commands) = match registration {
+            CommandRegistration::Accepted => (200, json!([])),
+            // The body has the shape Discord sends for an invalid command name.
+            CommandRegistration::Rejected => (
+                400,
+                json!({
+                    "code": 50035,
+                    "message": "Invalid Form Body (5.name: String value did not match validation regex.)",
+                    "errors": {}
+                }),
+            ),
+        };
         let routes: [(&str, &str, u16, Value); 8] = [
             (
                 "GET",
@@ -124,8 +150,8 @@ impl FakeDiscord {
             (
                 "PUT",
                 r"^/api/v\d+/applications/(@me|\d+)/commands$",
-                200,
-                json!([]),
+                commands_status,
+                commands,
             ),
             (
                 "POST",

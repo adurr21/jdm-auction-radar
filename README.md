@@ -103,7 +103,7 @@ The first check of a new watch is silent: the bot only notes what is for sale ri
 | `/watch remove` | everyone | Delete a watch. |
 | `/test-alert` | everyone | Post a sample alert. |
 | `/status` | everyone | Show how the last check of each site went. |
-| `/scan now` | administrators | Check every site right now instead of waiting. |
+| `/scan` | administrators | Check every site right now instead of waiting. |
 | `/config channel`, `/config role`, `/config message`, `/config show`, `/config clear`, `/config sync` | administrators | Server settings. |
 | `/help` | everyone | A short guide inside Discord. |
 

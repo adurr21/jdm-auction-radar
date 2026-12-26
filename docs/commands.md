@@ -118,7 +118,7 @@ Posts one made-up alert to the alert channel, using the server's role and messag
 
 Shows each switched-on site, whether its last check worked, how many listings it saw, and when the next check is due.
 
-### `/scan now`
+### `/scan`
 
 Needs the **Manage Server** permission. Checks every site now instead of waiting for the next scheduled check, then reports what each check found.
 

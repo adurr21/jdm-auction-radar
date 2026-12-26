@@ -42,6 +42,10 @@ pub fn http_client(token: &str, proxy: Option<&str>) -> Http {
 ///
 /// Returns an error when Discord refuses the connection.
 pub async fn run(http: Http, store: Store, catalog: Catalog, config: Config) -> anyhow::Result<()> {
+    // Startup runs in a callback that fires once Discord has accepted the
+    // connection. A failure there travels back through this channel, so the
+    // bot stops with the reason instead of staying online but unusable.
+    let (startup_failed, mut startup_failure) = tokio::sync::oneshot::channel::<String>();
     let framework = poise::Framework::builder()
         .options(poise::FrameworkOptions {
             commands: commands::commands(),
@@ -51,32 +55,14 @@ pub async fn run(http: Http, store: Store, catalog: Catalog, config: Config) -> 
         })
         .setup(move |ctx, ready, framework| {
             Box::pin(async move {
-                // Slash commands belong to an application; its ID arrives with READY.
-                ctx.http.set_application_id(ready.application.id);
-                poise::builtins::register_globally(ctx, &framework.options().commands).await?;
-                tracing::info!(
-                    bot = %ready.user.name,
-                    servers = ready.guilds.len(),
-                    "online; slash commands are registered (they can take up to an hour to appear the first time)"
-                );
-                if ready.guilds.is_empty() {
-                    tracing::info!("the bot is not in a server yet: add it with an invite link that has the `bot` and `applications.commands` scopes");
-                }
-                let notifier = Arc::new(super::DiscordNotifier::new(ctx.http.clone(), MESSAGE_GAP));
-                let scanner = Arc::new(Scanner::new(
-                    store.clone(),
-                    catalog.clone(),
-                    &config,
-                    notifier.clone(),
-                ));
-                tokio::spawn(keep_checking(scanner.clone()));
-                Ok(Arc::new(App {
-                    store,
-                    catalog,
-                    scanner,
-                    notifier,
-                    config,
-                }))
+                let app = match start_up(ctx, ready, framework, store, catalog, config).await {
+                    Ok(app) => app,
+                    Err(error) => {
+                        let _ = startup_failed.send(describe(error.as_ref()));
+                        return Err(error);
+                    }
+                };
+                Ok(app)
             })
         })
         .build();
@@ -91,8 +77,109 @@ pub async fn run(http: Http, store: Store, catalog: Catalog, config: Config) -> 
             shard_manager.shutdown_all().await;
         }
     });
-    client.start().await?;
-    Ok(())
+    let running = client.start();
+    tokio::pin!(running);
+    // Two ways this can end: the connection closes, or startup fails. When
+    // startup succeeds its channel simply closes, which is not a failure,
+    // and the bot keeps running until the connection closes.
+    let ended = tokio::select! {
+        result = &mut running => Either::Left(result),
+        startup = &mut startup_failure => Either::Right(startup),
+    };
+    match ended {
+        Either::Left(result) => result.map_err(|error| anyhow::anyhow!(error)),
+        Either::Right(Ok(description)) => Err(anyhow::anyhow!("{description}")),
+        Either::Right(Err(_)) => (&mut running).await.map_err(|error| anyhow::anyhow!(error)),
+    }
+}
+
+/// Which of two things happened first.
+enum Either<A, B> {
+    Left(A),
+    Right(B),
+}
+
+/// Everything that happens once Discord has accepted the connection:
+/// register the slash commands, then build what the commands work with.
+async fn start_up(
+    ctx: &serenity::Context,
+    ready: &serenity::Ready,
+    framework: &poise::Framework<Arc<App>, BoxError>,
+    store: Store,
+    catalog: Catalog,
+    config: Config,
+) -> Result<Arc<App>, BoxError> {
+    // Slash commands belong to an application; its ID arrives with READY.
+    ctx.http.set_application_id(ready.application.id);
+    poise::builtins::register_globally(ctx, &framework.options().commands).await?;
+    // Servers the bot is already in get the commands at once. The global
+    // registration above covers servers the bot joins later, but can take
+    // up to an hour to show up.
+    let commands = poise::builtins::create_application_commands(&framework.options().commands);
+    for guild in &ready.guilds {
+        if let Err(err) = guild
+            .id
+            .set_commands(ctx.http.clone(), commands.clone())
+            .await
+        {
+            tracing::warn!(
+                server = %guild.id,
+                error = %err,
+                "could not register the commands in a server right away; the global registration still covers it"
+            );
+        }
+    }
+    tracing::info!(
+        bot = %ready.user.name,
+        servers = ready.guilds.len(),
+        "online; slash commands are registered"
+    );
+    if ready.guilds.is_empty() {
+        tracing::info!(
+            "the bot is not in a server yet: add it with an invite link that has the `bot` and `applications.commands` scopes"
+        );
+    }
+    let notifier = Arc::new(super::DiscordNotifier::new(ctx.http.clone(), MESSAGE_GAP));
+    let scanner = Arc::new(Scanner::new(
+        store.clone(),
+        catalog.clone(),
+        &config,
+        notifier.clone(),
+    ));
+    tokio::spawn(keep_checking(scanner.clone()));
+    Ok(Arc::new(App {
+        store,
+        catalog,
+        scanner,
+        notifier,
+        config,
+    }))
+}
+
+/// An error and the chain of its causes. A bare "setup error" says nothing
+/// about what went wrong; its cause does.
+fn describe(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(current) = cause {
+        text.push_str("\n  caused by: ");
+        text.push_str(&current.to_string());
+        cause = current.source();
+    }
+    text
+}
+
+/// A framework failure as a line for the log: the error itself, and the cause
+/// when the framework carries one (a command's own error).
+fn explain(error: &poise::FrameworkError<'_, Arc<App>, BoxError>) -> String {
+    match error {
+        poise::FrameworkError::Command { error, .. }
+        | poise::FrameworkError::EventHandler { error, .. }
+        | poise::FrameworkError::CommandCheckFailed {
+            error: Some(error), ..
+        } => describe(error.as_ref()),
+        other => other.to_string(),
+    }
 }
 
 /// The scan loop: check the sites that are due, sleep until something is due.
@@ -140,11 +227,11 @@ async fn report_error(error: poise::FrameworkError<'_, Arc<App>, BoxError>) {
         _ => None,
     };
     let Some(ctx) = error.ctx() else {
-        tracing::error!(error = %error, "the bot failed outside a command");
+        tracing::error!("the bot failed outside a command: {}", explain(&error));
         return;
     };
     let text = answer.unwrap_or_else(|| {
-        tracing::error!(error = %error, "command failed");
+        tracing::error!("command failed: {}", explain(&error));
         "Something went wrong. The details are in the bot's log.".to_string()
     });
     if let Err(err) = ctx
