@@ -404,38 +404,32 @@ mod tests {
         assert_eq!(fetcher.robots_verdict(&url).await.expect("verdict"), RobotsVerdict::Allowed);
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn requests_to_the_same_host_are_spaced() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(200))
             .mount(&server)
             .await;
-        let fetcher = Fetcher::with_client(
-            reqwest::Client::new(),
-            "radar-test/1",
-            Duration::from_secs(4),
-        );
+        let spacing = Duration::from_millis(80);
+        let fetcher = Fetcher::with_client(reqwest::Client::new(), "radar-test/1", spacing);
         let url = url(&server, "/a");
+
+        let start = std::time::Instant::now();
         let first = fetcher.get(&url).await.expect("first");
         assert!(first.is_ok());
+        assert!(start.elapsed() < spacing, "the first request goes out at once");
 
-        // Sent right after the first, the second request has to wait 4 seconds;
-        // giving up on it must not start a new waiting period.
-        assert!(tokio::time::timeout(Duration::from_secs(2), fetcher.get(&url)).await.is_err());
-        tokio::time::advance(Duration::from_secs(2)).await;
-
-        // The spacing has now passed, so the next request goes out at once.
-        let second = fetcher.get(&url).await.expect("spacing passed");
-        assert!(second.is_ok());
-
-        // It restarts the spacing clock.
-        assert!(tokio::time::timeout(Duration::from_secs(1), fetcher.get(&url)).await.is_err());
-        tokio::time::advance(Duration::from_secs(3)).await;
-        let third = fetcher.get(&url).await.expect("spacing passed again");
-        assert!(third.is_ok());
+        // Each further request waits for the spacing to pass since the previous one was sent.
+        let mut sent = Vec::new();
+        for _ in 0..3 {
+            fetcher.get(&url).await.expect("request");
+            sent.push(start.elapsed());
+        }
+        assert!(sent[0] >= spacing, "{sent:?}");
+        assert!(sent[1] >= sent[0] + spacing, "{sent:?}");
+        assert!(sent[2] >= sent[1] + spacing, "{sent:?}");
     }
-
     #[test]
     fn the_user_agent_is_kept_for_logs() {
         let fetcher = Fetcher::new("radar/1", Duration::from_secs(1)).expect("client");

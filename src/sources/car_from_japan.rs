@@ -140,23 +140,33 @@ struct Car {
     drive_type_key: Option<String>,
     #[serde(default)]
     fuel_key: Option<String>,
+    /// `{"display":"5"}`. Some copies of a record hold only a reference to it
+    /// (`"$a9:props:..."`), so anything is accepted and inspected afterwards.
     #[serde(default)]
-    inspection_grade: Option<InspectionGrade>,
+    inspection_grade: Option<serde_json::Value>,
+    /// `{"filename":"..."}`, with the same caveat as the grade.
     #[serde(default)]
-    image_preview: Option<ImagePreview>,
+    image_preview: Option<serde_json::Value>,
 }
 
-/// The inspection grade, shown as a nested record: `{"display":"5"}`.
-#[derive(Debug, Deserialize)]
-struct InspectionGrade {
-    #[serde(default)]
-    display: Option<String>,
-}
+impl Car {
+    fn grade(&self) -> Option<String> {
+        self.inspection_grade
+            .as_ref()?
+            .get("display")?
+            .as_str()
+            .filter(|grade| !grade.is_empty())
+            .map(str::to_string)
+    }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ImagePreview {
-    filename: String,
+    fn preview_filename(&self) -> Option<&str> {
+        self.image_preview.as_ref()?.get("filename")?.as_str()
+    }
+
+    /// Whether this copy of the record carries the optional details.
+    fn is_detailed(&self) -> bool {
+        self.preview_filename().is_some() || self.grade().is_some()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -220,8 +230,12 @@ impl super::Source for CarFromJapan {
                     .expect("keys are checked, so the URL is valid");
                 url.query_pairs_mut()
                     .append_pair("sort", "-createdAt")
-                    .append_pair("limit", &PAGE_LIMIT.to_string())
-                    .append_pair("page", &page.to_string());
+                    .append_pair("limit", &PAGE_LIMIT.to_string());
+                // The site's first page is the address without `page`; asking
+                // for `page=1` explicitly returns an error page.
+                if page > 1 {
+                    url.query_pairs_mut().append_pair("page", &page.to_string());
+                }
                 url
             })
             .collect())
@@ -237,22 +251,34 @@ impl super::Source for CarFromJapan {
             .and_then(|digits| digits.as_str().parse::<u32>().ok());
 
         let doc = Html::parse_document(body);
-        let mut listings = Vec::new();
+        let mut listings: Vec<Listing> = Vec::new();
         let mut seen = std::collections::HashSet::new();
+        let mut detailed = std::collections::HashSet::new();
         for record in typed_objects(&decoded, "CarSchema") {
             let Ok(car) = serde_json::from_str::<Car>(&record) else {
-                tracing::debug!(record = %record, "skipping a listing record I could not read");
+                let start = record.chars().take(120).collect::<String>();
+                tracing::debug!(record = %start, "skipping a listing record I could not read");
                 continue;
             };
-            if car.car_url.is_none() || !seen.insert(car.id.clone()) {
+            if car.car_url.is_none() {
                 continue;
             }
+            // The page repeats records: a short copy, then one with the photo
+            // and grade. The most complete copy is the one kept.
+            if seen.contains(&car.id) {
+                let upgrade = car.is_detailed() && !detailed.contains(&car.id);
+                if !upgrade {
+                    continue;
+                }
+                listings.retain(|listing| listing.id != car.id);
+            }
+            seen.insert(car.id.clone());
+            if car.is_detailed() {
+                detailed.insert(car.id.clone());
+            }
             let image = car
-                .image_preview
-                .as_ref()
-                .and_then(|preview| {
-                    Selector::parse(&format!("img[src*=\"{}\"]", preview.filename)).ok()
-                })
+                .preview_filename()
+                .and_then(|filename| Selector::parse(&format!("img[src*=\"{filename}\"]")).ok())
                 .and_then(|selector| doc.select(&selector).next())
                 .and_then(|img| img.attr("src"))
                 .map(|src| if src.starts_with("//") { format!("https:{src}") } else { src.to_string() });
@@ -272,6 +298,7 @@ impl super::Source for CarFromJapan {
             push("Drive", car.drive_type_key.as_deref().map(title_key));
             push("Fuel", car.fuel_key.as_deref().map(title_key));
 
+            let grade = car.grade();
             listings.push(Listing {
                 source: SourceKind::CarFromJapan,
                 id: car.id,
@@ -290,10 +317,7 @@ impl super::Source for CarFromJapan {
                     amount,
                     currency: currency(car.currency_key.as_deref()),
                 }),
-                grade: car
-                    .inspection_grade
-                    .and_then(|grade| grade.display)
-                    .filter(|grade| !grade.is_empty()),
+                grade,
                 ends_at: None,
                 listed_at: car
                     .created_at
@@ -375,9 +399,12 @@ mod tests {
             .unwrap();
         assert_eq!(
             urls[0].to_string(),
-            "https://carfromjapan.com/cheap-used-toyota-supra-for-sale?sort=-createdAt&limit=50&page=1"
+            "https://carfromjapan.com/cheap-used-toyota-supra-for-sale?sort=-createdAt&limit=50"
         );
-        assert!(urls[1].to_string().ends_with("page=2"));
+        assert_eq!(
+            urls[1].to_string(),
+            "https://carfromjapan.com/cheap-used-toyota-supra-for-sale?sort=-createdAt&limit=50&page=2"
+        );
     }
 
     #[test]
@@ -459,6 +486,25 @@ mod tests {
             source.parse_page(&url, "<html><body>Request blocked</body></html>"),
             Err(SourceError::LayoutChanged { .. })
         ));
+    }
+
+    #[test]
+    fn the_most_complete_copy_of_a_repeated_record_is_kept() {
+        let (source, url) = page();
+        let short = r#"{"id":"abc","year":1994,"price":100,"mileage":1000,"title":"Toyota Supra 1994","carUrl":"/cheap-used-toyota-supra-1994-for-sale-abc","makeName":"Toyota","modelName":"Supra","imagePreview":"$a9:props:images","inspectionGrade":"$a9:props:grade","__typename":"CarSchema"}"#;
+        let detailed = r#"{"id":"abc","year":1994,"price":100,"mileage":1000,"title":"Toyota Supra 1994","carUrl":"/cheap-used-toyota-supra-1994-for-sale-abc","makeName":"Toyota","modelName":"Supra","imagePreview":{"filename":"car_x","cdnUri":"static.carfromjapan.com"},"inspectionGrade":{"display":"4.5"},"__typename":"CarSchema"}"#;
+        let payload = format!(
+            "0:{{\"cars\":[{short},{detailed},{short}],\"totalCount\":1,\"__typename\":\"CarListResultSchema\"}}"
+        );
+        let body = format!(
+            "<html><body><img src=\"//static.carfromjapan.com/car_x_259_170\"><script>self.__next_f.push([1,{}])</script></body></html>",
+            serde_json::to_string(&payload).unwrap()
+        );
+        let parsed = source.parse_page(&url, &body).expect("parses");
+        assert_eq!(parsed.listings.len(), 1);
+        let listing = &parsed.listings[0];
+        assert_eq!(listing.grade.as_deref(), Some("4.5"));
+        assert_eq!(listing.image_url.as_deref(), Some("https://static.carfromjapan.com/car_x_259_170"));
     }
 
     #[test]
