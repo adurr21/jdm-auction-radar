@@ -14,9 +14,11 @@
 //! * [`discord`] — slash commands, dropdowns and the gateway connection
 //! * [`config`] — the `config.toml` file
 
+pub mod alert;
 pub mod catalog;
 pub mod catalog_sync;
 pub mod config;
 pub mod domain;
+pub mod matching;
 pub mod sources;
 pub mod store;
