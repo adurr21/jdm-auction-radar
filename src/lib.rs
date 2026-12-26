@@ -20,5 +20,6 @@ pub mod catalog_sync;
 pub mod config;
 pub mod domain;
 pub mod matching;
+pub mod scanner;
 pub mod sources;
 pub mod store;

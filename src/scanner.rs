@@ -1,0 +1,666 @@
+//! The polling loop: it turns watches into searches, reads the sites, works
+//! out which listings are new, and hands the alerts to a notifier.
+//!
+//! The scanner knows nothing about Discord beyond the [`Notifier`] trait, so
+//! it is tested against a local web server and a notifier that just collects
+//! alerts.
+
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::Utc;
+use tokio::sync::Mutex;
+
+use crate::alert::{build, Alert};
+use crate::catalog::Catalog;
+use crate::config::Config;
+use crate::domain::{Listing, SourceKind};
+use crate::matching::{plan, passes, Search};
+use crate::sources::{Fetcher, RobotsVerdict, Source, SourceError};
+use crate::store::{GuildSettings, ScanOutcome, Store};
+
+/// Something that delivers an alert to a server.
+#[async_trait::async_trait]
+pub trait Notifier: Send + Sync {
+    /// Posts the alert. An error means it was not posted.
+    async fn send(&self, alert: &Alert) -> Result<(), String>;
+}
+
+/// A site to check, with everything the scanner needs to read it.
+pub struct SiteSource {
+    pub source: Box<dyn Source>,
+    pub fetcher: Arc<Fetcher>,
+    /// Pause between two requests to this site.
+    pub pages: u8,
+    pub respect_robots: bool,
+}
+
+impl std::fmt::Debug for SiteSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SiteSource")
+            .field("source", &self.source.kind())
+            .field("pages", &self.pages)
+            .finish()
+    }
+}
+
+/// What one visit to a site achieved.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceReport {
+    pub searches: u32,
+    pub listings_seen: u32,
+    pub new_listings: u32,
+    pub alerts: u32,
+    /// Set when the site could not be read at all.
+    pub error: Option<String>,
+}
+
+/// A visit to every enabled site.
+pub type ScanReport = BTreeMap<SourceKind, SourceReport>;
+
+/// Builds the sites to check from the configuration.
+///
+/// # Errors
+///
+/// Returns an error when a site's HTTP client cannot be built.
+pub fn sites_from_config(config: &Config) -> Result<Vec<SiteSource>, String> {
+    let mut sites = Vec::new();
+    for source in crate::sources::all() {
+        let kind = source.kind();
+        let settings = config.source(kind.key());
+        if !settings.enabled {
+            continue;
+        }
+        let agent = settings
+            .user_agent
+            .clone()
+            .unwrap_or_else(|| crate::sources::default_user_agent(kind).to_string());
+        let fetcher = Fetcher::new(&agent, config.scanner.request_spacing)
+            .map_err(|err| format!("{}: {err}", kind))?;
+        sites.push(SiteSource {
+            source,
+            fetcher: Arc::new(fetcher),
+            pages: config.pages_for(kind.key()),
+            respect_robots: settings.respect_robots,
+        });
+    }
+    Ok(sites)
+}
+
+/// Reads the sites and produces alerts.
+pub struct Scanner {
+    store: Store,
+    catalog: Catalog,
+    sites: Vec<SiteSource>,
+    notifier: Arc<dyn Notifier>,
+    announce_existing: bool,
+    seen_retention: chrono::Duration,
+}
+
+impl Scanner {
+    #[must_use]
+    pub fn new(store: Store, catalog: Catalog, config: &Config, notifier: Arc<dyn Notifier>) -> Self {
+        let sites = sites_from_config(config).unwrap_or_else(|err| {
+            tracing::error!(error = %err, "could not prepare the sites");
+            Vec::new()
+        });
+        Self::with_sites(store, catalog, config, notifier, sites)
+    }
+
+    /// With an explicit list of sites, for tests.
+    #[must_use]
+    pub fn with_sites(
+        store: Store,
+        catalog: Catalog,
+        config: &Config,
+        notifier: Arc<dyn Notifier>,
+        sites: Vec<SiteSource>,
+    ) -> Self {
+        Self {
+            store,
+            catalog,
+            sites,
+            notifier,
+            announce_existing: config.scanner.announce_existing,
+            seen_retention: chrono::Duration::from_std(config.scanner.seen_retention)
+                .unwrap_or(chrono::Duration::days(14)),
+        }
+    }
+
+    /// The sites this scanner checks.
+    #[must_use]
+    pub fn sources(&self) -> Vec<SourceKind> {
+        self.sites.iter().map(|site| site.source.kind()).collect()
+    }
+
+    /// Checks every site once and returns what each visit achieved. Sites are
+    /// visited one after the other, so the bot never hits two sites at once.
+    pub async fn scan(&self) -> ScanReport {
+        if let Err(err) = self
+            .store
+            .prune_seen_listings(Utc::now() - self.seen_retention)
+            .await
+        {
+            tracing::warn!(error = %err, "could not forget old listings");
+        }
+        let watches = match self.store.enabled_watches().await {
+            Ok(watches) => watches,
+            Err(err) => {
+                tracing::error!(error = %err, "could not read the watches; nothing to search for");
+                return BTreeMap::new();
+            }
+        };
+        let mut report = BTreeMap::new();
+        for site in &self.sites {
+            let result = self.visit(site, &watches).await;
+            let outcome = match &result.error {
+                None => ScanOutcome::Success {
+                    listings: result.listings_seen,
+                },
+                Some(error) => ScanOutcome::Failure {
+                    error: error.clone(),
+                },
+            };
+            if let Err(err) = self.store.record_scan(site.source.kind(), &outcome, Utc::now()).await {
+                tracing::warn!(error = %err, "could not record the visit");
+            }
+            report.insert(site.source.kind(), result);
+        }
+        report
+    }
+
+    async fn visit(&self, site: &SiteSource, watches: &[crate::store::Watch]) -> SourceReport {
+        let kind = site.source.kind();
+        let mut report = SourceReport::default();
+        let searches = plan(watches, &[kind], &self.catalog);
+        if searches.is_empty() {
+            return report;
+        }
+        if site.respect_robots {
+            let first = match site.source.page_urls(&searches[0].target, 1) {
+                Ok(mut urls) => urls.remove(0),
+                Err(err) => {
+                    report.error = Some(err.to_string());
+                    return report;
+                }
+            };
+            match site.fetcher.robots_verdict(&first).await {
+                Ok(RobotsVerdict::Disallowed { rule }) => {
+                    report.error = Some(format!(
+                        "skipped: the site's robots.txt forbids {} (rule `{rule}`)",
+                        first.path()
+                    ));
+                    tracing::warn!(site = %kind, rule, "robots.txt forbids the listing pages; site skipped");
+                    return report;
+                }
+                Ok(RobotsVerdict::Allowed) => {}
+                Err(err) => {
+                    report.error = Some(format!("could not read robots.txt: {err}"));
+                    return report;
+                }
+            }
+        }
+
+        let mut visit = Visit {
+            settings: BTreeMap::new(),
+            alerts: Vec::new(),
+            report: SourceReport::default(),
+        };
+        for search in searches {
+            visit.report.searches += 1;
+            match self.search(site, &search).await {
+                Err(err) => {
+                    visit.report.error = Some(err);
+                    tracing::error!(site = %kind, search = %search.label, "search failed");
+                    return visit.report;
+                }
+                Ok(listings) => {
+                    visit.report.listings_seen += u32::try_from(listings.len()).unwrap_or(u32::MAX);
+                    self.find_new(&search, listings, &mut visit).await;
+                }
+            }
+        }
+        let Visit { alerts, mut report, .. } = visit;
+        for alert in &alerts {
+            if let Err(err) = self.notifier.send(alert).await {
+                tracing::warn!(site = %kind, watch = alert.watch_id, error = %err, "alert was not delivered");
+                continue;
+            }
+            report.alerts += 1;
+        }
+        report
+    }
+
+    /// Reads every result page of one search and returns its listings.
+    async fn search(&self, site: &SiteSource, search: &Search) -> Result<Vec<Listing>, String> {
+        let urls = site
+            .source
+            .page_urls(&search.target, site.pages)
+            .map_err(|err| err.to_string())?;
+        let mut listings = Vec::new();
+        let mut seen = HashSet::new();
+        for url in &urls {
+            let page = site.fetcher.get(url).await.map_err(|err| err.to_string())?;
+            if !page.is_ok() {
+                return Err(format!("{} answered HTTP {}", url.path(), page.status));
+            }
+            let parsed = site
+                .source
+                .parse_page(&page.url, &page.text)
+                .map_err(|err: SourceError| err.to_string())?;
+            for listing in parsed.listings {
+                if seen.insert(listing.id.clone()) {
+                    listings.push(listing);
+                }
+            }
+        }
+        Ok(listings)
+    }
+
+    /// Remembers the listings, finds the new ones, and builds an alert for
+    /// every watch a new listing fits.
+    async fn find_new(&self, search: &Search, listings: Vec<Listing>, visit: &mut Visit) {
+        let now = Utc::now();
+        let key = search.key();
+        let already_ran = self.store.is_search_seeded(&key).await.unwrap_or(true);
+        let ids: Vec<String> = listings.iter().map(|listing| listing.id.clone()).collect();
+        let fresh = match self
+            .store
+            .remember_listings(search.source, &ids, now)
+            .await
+        {
+            Ok(fresh) => fresh,
+            Err(err) => {
+                tracing::warn!(error = %err, "could not remember the listings");
+                return;
+            }
+        };
+        if !already_ran {
+            if let Err(err) = self.store.mark_search_seeded(&key, now).await {
+                tracing::warn!(error = %err, "could not record the search");
+            }
+            if !self.announce_existing {
+                tracing::info!(
+                    search = %search.label,
+                    listings = listings.len(),
+                    "first check of this search: remembering what is listed, no alerts"
+                );
+                return;
+            }
+        }
+        visit.report.new_listings += u32::try_from(fresh.len()).unwrap_or(u32::MAX);
+
+        let mut matched: Vec<i64> = Vec::new();
+        for listing in listings.iter().filter(|listing| fresh.contains(&listing.id)) {
+            for watch in search.watches.iter().filter(|watch| passes(listing, &watch.filters)) {
+                let settings = match visit.settings.entry(watch.guild_id) {
+                    std::collections::btree_map::Entry::Occupied(entry) => Some(entry.get().clone()),
+                    std::collections::btree_map::Entry::Vacant(entry) => match self
+                        .store
+                        .guild_settings(watch.guild_id)
+                        .await
+                    {
+                        Ok(found) => {
+                            entry.insert(found.clone());
+                            Some(found)
+                        }
+                        Err(err) => {
+                            tracing::warn!(error = %err, "could not read the server's settings");
+                            None
+                        }
+                    },
+                };
+                // The match counts even when the server has no alert channel
+                // yet; the watch is doing its job, the server is not listening.
+                matched.push(watch.id);
+                if let Some(alert) = settings.and_then(|settings| build(watch, &settings, listing)) {
+                    visit.alerts.push(alert);
+                }
+            }
+        }
+        if let Err(err) = self.store.record_matches(&matched, now).await {
+            tracing::warn!(error = %err, "could not record the matches");
+        }
+    }
+}
+
+/// What one visit to a site collects along the way.
+struct Visit {
+    settings: BTreeMap<u64, GuildSettings>,
+    alerts: Vec<Alert>,
+    report: SourceReport,
+}
+
+/// Paces messages so a burst of alerts does not hit Discord's rate limit:
+/// at most one message per channel in each `window`.
+#[derive(Debug)]
+pub struct MessagePacer {
+    window: Duration,
+    last: Mutex<BTreeMap<u64, tokio::time::Instant>>,
+}
+
+impl MessagePacer {
+    #[must_use]
+    pub fn new(window: Duration) -> Self {
+        Self {
+            window,
+            last: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// Waits until a message may be sent to the channel.
+    pub async fn wait_turn(&self, channel: u64) {
+        let next = {
+            let mut last = self.last.lock().await;
+            let now = tokio::time::Instant::now();
+            let next = last
+                .get(&channel)
+                .map_or(now, |last| *last + self.window);
+            last.insert(channel, next.max(now));
+            next
+        };
+        let wait = next.saturating_duration_since(tokio::time::Instant::now());
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{Filters, NewWatch};
+    use std::sync::Mutex as StdMutex;
+    use url::Url;
+
+    /// A notifier that keeps what it was given.
+    #[derive(Default)]
+    struct Collect(StdMutex<Vec<Alert>>);
+
+    #[async_trait::async_trait]
+    impl Notifier for Collect {
+        async fn send(&self, alert: &Alert) -> Result<(), String> {
+            self.0.lock().unwrap().push(alert.clone());
+            Ok(())
+        }
+    }
+
+    fn config(announce_existing: bool) -> Config {
+        Config {
+            discord: Default::default(),
+            storage: Default::default(),
+            scanner: crate::config::ScannerConfig {
+                announce_existing,
+                ..Default::default()
+            },
+            sources: Default::default(),
+        }
+    }
+
+    fn catalog() -> Catalog {
+        Catalog::from_toml(
+            r#"
+[[make]]
+id = "toyota"
+name = "Toyota"
+source_ids = { goo_net = "TOYOTA" }
+
+[[make.model]]
+id = "supra"
+name = "Supra"
+source_ids = { goo_net = "SUPRA" }
+"#,
+        )
+        .unwrap()
+    }
+
+    /// A listing page in the layout the Goo-net adapter reads.
+    fn page(urls: &[&str]) -> String {
+        let items: Vec<String> = urls
+            .iter()
+            .map(|url| {
+                let id = url.trim_matches('/').rsplit('/').next().unwrap();
+                format!(
+                    "<li><a class=\"spread_link_new_tab\" href=\"{url}\"><h3 class=\"title\">TOYOTA SUPRA {id}</h3>\
+                     <p class=\"location\">Aichi Japan</p><p class=\"car-price\">¥3,000,000</p>\
+                     <ul class=\"details\"><li>1998.1</li><li>BLACK</li><li>50,000 km</li></ul>\
+                     <div class=\"photo\"><img data-src=\"https://pictures.example/{id}.jpg\"></div></a></li>"
+                )
+            })
+            .collect();
+        format!(
+            "<html><body><h1 class=\"title-page\">Used TOYOTA SUPRA for sale</h1>\
+             <div class=\"title-page\"><p><span>{}</span>&nbsp;(Showing 1 - 1)</p></div>\
+             <ul class=\"list-listview\">{}</ul></body></html>",
+            items.len(),
+            items.join("")
+        )
+    }
+
+    struct Harness {
+        server: wiremock::MockServer,
+        store: Store,
+        notifier: Arc<Collect>,
+        scanner: Scanner,
+    }
+
+    async fn harness(announce_existing: bool) -> Harness {
+        let server = wiremock::MockServer::start().await;
+        let base = Url::parse(&server.uri()).unwrap().join("/").unwrap();
+        let store = Store::open_in_memory().await.unwrap();
+        store.set_guild_setting(1, crate::store::GuildSetting::AlertChannel(Some(500))).await.unwrap();
+        let notifier = Arc::new(Collect::default());
+        let fetcher = Arc::new(Fetcher::with_client(reqwest::Client::new(), "radar-test/1", Duration::ZERO));
+        let sites = vec![
+            SiteSource {
+                source: Box::new(crate::sources::GooNet::with_base(base.clone())),
+                fetcher: fetcher.clone(),
+                pages: 1,
+                respect_robots: true,
+            },
+            SiteSource {
+                source: Box::new(crate::sources::CarSensor::with_base(base)),
+                fetcher,
+                pages: 1,
+                respect_robots: true,
+            },
+        ];
+        no_robots(&server).await;
+        let scanner = Scanner::with_sites(store.clone(), catalog(), &config(announce_existing), notifier.clone(), sites);
+        Harness { server, store, notifier, scanner }
+    }
+
+    /// Serves a listing page. Whatever was served before is forgotten, so a
+    /// test can change what the site shows between two scans.
+    /// A site without a robots.txt file, which allows everything.
+    async fn no_robots(server: &wiremock::MockServer) {
+        wiremock::Mock::given(wiremock::matchers::path("/robots.txt"))
+            .respond_with(wiremock::ResponseTemplate::new(404))
+            .mount(server)
+            .await;
+    }
+    async fn serve(h: &Harness, path: &str, listing_urls: &[&str]) {
+        h.server.reset().await;
+        no_robots(&h.server).await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path(path))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(page(listing_urls)))
+            .mount(&h.server)
+            .await;
+    }
+
+    fn listing_urls(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| format!("/usedcars/TOYOTA/SUPRA/{id}/")).collect()
+    }
+
+    fn urls_as_str(urls: &[String]) -> Vec<&str> {
+        urls.iter().map(String::as_str).collect()
+    }
+
+    async fn watch(store: &Store, price_limit: Option<u64>) -> i64 {
+        store
+            .create_watch(&NewWatch {
+                guild_id: 1,
+                make_id: "toyota".into(),
+                model_id: "supra".into(),
+                make_name: "Toyota".into(),
+                model_name: "Supra".into(),
+                role_id: Some(42),
+                message: None,
+                filters: Filters { max_price_jpy: price_limit, ..Filters::default() },
+                created_by: 7,
+            })
+            .await
+            .unwrap()
+            .id
+    }
+
+    #[tokio::test]
+    async fn a_new_listing_is_announced_once_with_the_right_details() {
+        let h = harness(false).await;
+        let first = listing_urls(&["111"]);
+        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&first)).await;
+        watch(&h.store, None).await;
+
+        // The first check only remembers what is listed.
+        let report = h.scanner.scan().await;
+        assert_eq!(report[&SourceKind::GooNet], SourceReport { searches: 1, listings_seen: 1, new_listings: 0, alerts: 0, error: None });
+        assert!(h.notifier.0.lock().unwrap().is_empty());
+
+        // A listing that appears afterwards is announced.
+        let both = listing_urls(&["222", "111"]);
+        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&both)).await;
+        let report = h.scanner.scan().await;
+        assert_eq!(report[&SourceKind::GooNet].new_listings, 1, "{report:?}");
+        assert_eq!(report[&SourceKind::GooNet].alerts, 1);
+        let alerts = h.notifier.0.lock().unwrap().clone();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].listing.id, "222");
+        assert_eq!(alerts[0].listing.url, format!("{}/usedcars/TOYOTA/SUPRA/222/", h.server.uri()));
+        assert_eq!(alerts[0].listing.year, Some(1998));
+        assert_eq!(alerts[0].listing.price.as_ref().map(|price| price.amount), Some(3_000_000));
+        assert_eq!(alerts[0].channel_id, 500);
+        assert_eq!(alerts[0].role_id, Some(42));
+        assert_eq!(alerts[0].text, "New Toyota Supra listed on Goo-net Exchange!");
+        assert!(alerts[0].listing.image_url.as_deref().is_some_and(|url| url.ends_with("222.jpg")));
+
+        // The same page again announces nothing.
+        let report = h.scanner.scan().await;
+        assert_eq!(report[&SourceKind::GooNet].alerts, 0);
+        assert_eq!(h.notifier.0.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn limits_are_applied_and_matches_are_counted() {
+        let h = harness(false).await;
+        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1"]))).await;
+        let watch = watch(&h.store, Some(2_000_000)).await;
+        h.scanner.scan().await;
+
+        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1", "2"]))).await;
+        let report = h.scanner.scan().await;
+        assert_eq!(report[&SourceKind::GooNet].new_listings, 1, "{report:?}");
+        assert_eq!(report[&SourceKind::GooNet].alerts, 0, "the listing costs 3,000,000 yen, over the limit");
+        assert!(h.notifier.0.lock().unwrap().is_empty());
+        let saved = h.store.watch(watch).await.unwrap().unwrap();
+        assert_eq!(saved.match_count, 0);
+    }
+
+    #[tokio::test]
+    async fn alerts_existing_when_configured() {
+        let h = harness(true).await;
+        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["9"]))).await;
+        watch(&h.store, None).await;
+        let report = h.scanner.scan().await;
+        assert_eq!(report[&SourceKind::GooNet].alerts, 1);
+        assert_eq!(h.notifier.0.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_site_that_changes_its_page_is_reported_and_not_announced() {
+        let h = harness(false).await;
+        watch(&h.store, None).await;
+        no_robots(&h.server).await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/usedcars/TOYOTA/SUPRA/"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("<html>maintenance</html>"))
+            .mount(&h.server)
+            .await;
+        let report = h.scanner.scan().await;
+        assert!(report[&SourceKind::GooNet].error.is_some());
+        let health = h
+            .store
+            .source_health()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|health| health.source == SourceKind::GooNet)
+            .expect("the visit was recorded");
+        assert_eq!(health.consecutive_failures, 1);
+        assert!(health.last_error.is_some());
+    }
+
+    #[tokio::test]
+    async fn robots_txt_forbidding_the_pages_skips_the_site() {
+        let server = wiremock::MockServer::start().await;
+        let base = Url::parse(&server.uri()).unwrap().join("/").unwrap();
+        wiremock::Mock::given(wiremock::matchers::path("/robots.txt"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_string("User-agent: *\nDisallow: /usedcars/\n"),
+            )
+            .mount(&server)
+            .await;
+        let store = Store::open_in_memory().await.unwrap();
+        watch(&store, None).await;
+        let notifier = Arc::new(Collect::default());
+        let sites = vec![SiteSource {
+            source: Box::new(crate::sources::GooNet::with_base(base)),
+            fetcher: Arc::new(Fetcher::with_client(reqwest::Client::new(), "radar-test/1", Duration::ZERO)),
+            pages: 1,
+            respect_robots: true,
+        }];
+        let scanner = Scanner::with_sites(store, catalog(), &config(false), notifier.clone(), sites);
+        let report = scanner.scan().await;
+        assert!(report[&SourceKind::GooNet].error.as_deref().is_some_and(|error| error.contains("robots.txt")));
+        assert!(notifier.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn servers_without_an_alert_channel_receive_nothing() {
+        let h = harness(false).await;
+        h.store.set_guild_setting(1, crate::store::GuildSetting::AlertChannel(None)).await.unwrap();
+        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1"]))).await;
+        watch(&h.store, None).await;
+        h.scanner.scan().await;
+        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1", "2"]))).await;
+        let report = h.scanner.scan().await;
+        assert_eq!(report[&SourceKind::GooNet].new_listings, 1, "{report:?}");
+        assert_eq!(report[&SourceKind::GooNet].alerts, 0);
+        assert!(h.notifier.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn two_watches_for_one_model_share_one_search() {
+        let h = harness(false).await;
+        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1"]))).await;
+        watch(&h.store, None).await;
+        watch(&h.store, Some(100)).await;
+        let report = h.scanner.scan().await;
+        assert_eq!(report[&SourceKind::GooNet].searches, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn messages_to_a_channel_are_spaced_and_channels_do_not_wait_for_each_other() {
+        let pacer = MessagePacer::new(Duration::from_secs(2));
+        let start = tokio::time::Instant::now();
+        pacer.wait_turn(10).await;
+        assert_eq!(start.elapsed(), Duration::ZERO, "the first message to a channel goes out at once");
+        pacer.wait_turn(20).await;
+        assert_eq!(start.elapsed(), Duration::ZERO, "another channel is not held up");
+        pacer.wait_turn(10).await;
+        assert_eq!(start.elapsed(), Duration::from_secs(2), "a second message to a channel waits");
+        pacer.wait_turn(20).await;
+        assert_eq!(start.elapsed(), Duration::from_secs(2));
+    }
+}
