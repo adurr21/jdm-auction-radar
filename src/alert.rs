@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
-use chrono::{DateTime, Datelike, Timelike};
+use chrono::{DateTime, Datelike, TimeZone, Timelike};
 use regex_lite::Regex;
 use serenity::builder::{
     CreateActionRow, CreateAllowedMentions, CreateButton, CreateEmbed, CreateEmbedFooter,
@@ -17,8 +17,38 @@ use serenity::builder::{
 use serenity::model::colour::Colour;
 use serenity::model::id::RoleId;
 
-use crate::domain::{jst, Listing};
+use crate::domain::{jst, Currency, Listing, Price, SourceKind};
 use crate::store::{GuildSettings, Watch};
+
+/// A made-up listing used by `/test-alert` and by previews of message
+/// templates. It is not on any site.
+#[must_use]
+pub fn sample_listing() -> Listing {
+    Listing {
+        source: SourceKind::CarSensor,
+        id: "SAMPLE".into(),
+        url: "https://www.carsensor.net/usedcar/".into(),
+        title: "サンプル: トヨタ スープラ RZ (sample listing)".into(),
+        make: Some("トヨタ".into()),
+        model: None,
+        year: Some(1998),
+        mileage_km: Some(64_000),
+        price: Some(Price {
+            amount: 3_980_000,
+            currency: Currency::Jpy,
+        }),
+        grade: Some("4.5".into()),
+        ends_at: None,
+        listed_at: jst().with_ymd_and_hms(2026, 12, 26, 12, 0, 0).single(),
+        location: Some("Aichi".into()),
+        image_url: None,
+        extra: vec![
+            ("Transmission".into(), "MT".into()),
+            ("Displacement".into(), "3000cc".into()),
+            ("Repair history".into(), "None".into()),
+        ],
+    }
+}
 
 /// The message sent when neither the watch nor the server sets one.
 pub const DEFAULT_MESSAGE: &str = "New {make} {model} listed on {source}!";

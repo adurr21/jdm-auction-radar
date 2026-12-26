@@ -18,6 +18,7 @@ pub mod alert;
 pub mod catalog;
 pub mod catalog_sync;
 pub mod config;
+pub mod discord;
 pub mod domain;
 pub mod matching;
 pub mod scanner;

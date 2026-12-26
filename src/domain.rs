@@ -92,7 +92,7 @@ impl fmt::Display for SourceKind {
 }
 
 /// A currency the bot can format. Unknown symbols keep their raw code.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Currency {
     Jpy,
     Usd,
@@ -126,7 +126,7 @@ impl fmt::Display for Currency {
 }
 
 /// A price as shown on a listing.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Price {
     pub amount: u64,
     pub currency: Currency,
@@ -149,7 +149,7 @@ impl fmt::Display for Price {
 ///
 /// Adapters fill what the list view of the site offers; anything the page does
 /// not show stays `None` rather than being guessed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listing {
     pub source: SourceKind,
     /// Identifier that stays stable while the listing is online.
