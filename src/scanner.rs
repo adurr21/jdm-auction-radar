@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use tokio::sync::Mutex;
+use tokio::time::Instant;
 
 use crate::alert::{build, Alert};
 use crate::catalog::Catalog;
@@ -20,11 +21,22 @@ use crate::matching::{plan, passes, Search};
 use crate::sources::{Fetcher, RobotsVerdict, Source, SourceError};
 use crate::store::{GuildSettings, ScanOutcome, Store};
 
+/// Why an alert could not be delivered.
+#[derive(Debug, thiserror::Error)]
+pub enum SendError {
+    /// The bot can no longer post in the server's alert channel: it was
+    /// removed from the server, lost permission, or the channel is gone.
+    #[error("the alert channel is no longer available to the bot")]
+    ChannelUnavailable,
+    #[error("{0}")]
+    Other(String),
+}
+
 /// Something that delivers an alert to a server.
 #[async_trait::async_trait]
 pub trait Notifier: Send + Sync {
     /// Posts the alert. An error means it was not posted.
-    async fn send(&self, alert: &Alert) -> Result<(), String>;
+    async fn send(&self, alert: &Alert) -> Result<(), SendError>;
 }
 
 /// A site to check, with everything the scanner needs to read it.
@@ -96,7 +108,14 @@ pub struct Scanner {
     notifier: Arc<dyn Notifier>,
     announce_existing: bool,
     seen_retention: chrono::Duration,
+    /// How long to wait between two visits to a site.
+    intervals: BTreeMap<SourceKind, Duration>,
+    /// When each site is next due for a visit.
+    due: Mutex<BTreeMap<SourceKind, Instant>>,
 }
+
+/// The longest the scanner sleeps before looking at the clock again.
+const MAX_SLEEP: Duration = Duration::from_secs(30);
 
 impl Scanner {
     #[must_use]
@@ -117,6 +136,10 @@ impl Scanner {
         notifier: Arc<dyn Notifier>,
         sites: Vec<SiteSource>,
     ) -> Self {
+        let intervals = sites
+            .iter()
+            .map(|site| (site.source.kind(), config.poll_interval_for(site.source.kind().key())))
+            .collect();
         Self {
             store,
             catalog,
@@ -125,6 +148,8 @@ impl Scanner {
             announce_existing: config.scanner.announce_existing,
             seen_retention: chrono::Duration::from_std(config.scanner.seen_retention)
                 .unwrap_or(chrono::Duration::days(14)),
+            intervals,
+            due: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -134,9 +159,75 @@ impl Scanner {
         self.sites.iter().map(|site| site.source.kind()).collect()
     }
 
-    /// Checks every site once and returns what each visit achieved. Sites are
-    /// visited one after the other, so the bot never hits two sites at once.
+    /// How many sites are checked.
+    #[must_use]
+    pub fn site_count(&self) -> usize {
+        self.sites.len()
+    }
+
+    /// Checks every site now, whatever the schedule says, and restarts every
+    /// site's waiting time. Returns what each visit achieved.
     pub async fn scan(&self) -> ScanReport {
+        let report = self.scan_sites(None).await;
+        let every: Vec<SourceKind> = self.sites.iter().map(|site| site.source.kind()).collect();
+        self.restart_waits(&every, Instant::now()).await;
+        report
+    }
+
+    /// Checks the sites whose waiting time is over and restarts their waiting
+    /// time. Returns an empty map when no site is due.
+    pub async fn tick(&self) -> ScanReport {
+        let now = Instant::now();
+        let due: Vec<SourceKind> = {
+            let timers = self.due.lock().await;
+            self.sites
+                .iter()
+                .map(|site| site.source.kind())
+                .filter(|kind| {
+                    // A site without a recorded time has never been visited and is due now.
+                    timers.get(kind).is_none_or(|due| *due <= now)
+                })
+                .collect()
+        };
+        if due.is_empty() {
+            return BTreeMap::new();
+        }
+        let report = self.scan_sites(Some(&due)).await;
+        self.restart_waits(&due, now).await;
+        report
+    }
+
+    /// How long until the next site is due (zero if one is due now).
+    #[must_use]
+    pub fn time_until_next_visit(&self) -> Duration {
+        let now = Instant::now();
+        let Ok(timers) = self.due.try_lock() else {
+            return Duration::ZERO;
+        };
+        self.sites
+            .iter()
+            .map(|site| site.source.kind())
+            .map(|kind| {
+                timers
+                    .get(&kind)
+                    .map_or(Duration::ZERO, |due| due.saturating_duration_since(now))
+            })
+            .min()
+            .unwrap_or(MAX_SLEEP)
+            .min(MAX_SLEEP)
+    }
+
+
+    async fn restart_waits(&self, kinds: &[SourceKind], now: Instant) {
+        let mut timers = self.due.lock().await;
+        for kind in kinds {
+            timers.insert(*kind, now + self.intervals.get(kind).copied().unwrap_or(MAX_SLEEP));
+        }
+    }
+
+    /// Visits every site, or only the ones named. Sites are visited one after
+    /// the other, so the bot never hits two sites at once.
+    async fn scan_sites(&self, only: Option<&[SourceKind]>) -> ScanReport {
         if let Err(err) = self
             .store
             .prune_seen_listings(Utc::now() - self.seen_retention)
@@ -152,7 +243,7 @@ impl Scanner {
             }
         };
         let mut report = BTreeMap::new();
-        for site in &self.sites {
+        for site in self.sites.iter().filter(|site| only.is_none_or(|only| only.contains(&site.source.kind()))) {
             let result = self.visit(site, &watches).await;
             let outcome = match &result.error {
                 None => ScanOutcome::Success {
@@ -224,7 +315,22 @@ impl Scanner {
         let Visit { alerts, mut report, .. } = visit;
         for alert in &alerts {
             if let Err(err) = self.notifier.send(alert).await {
-                tracing::warn!(site = %kind, watch = alert.watch_id, error = %err, "alert was not delivered");
+                match err {
+                    SendError::ChannelUnavailable => {
+                        // Stop trying until the server picks an alert channel again.
+                        let _ = self
+                            .store
+                            .set_guild_setting(alert.guild_id, crate::store::GuildSetting::AlertChannel(None))
+                            .await;
+                        tracing::warn!(
+                            guild = alert.guild_id,
+                            "the bot can no longer post in the alert channel; alerts are paused until /config channel is set again"
+                        );
+                    }
+                    SendError::Other(ref message) => {
+                        tracing::warn!(site = %kind, watch = alert.watch_id, error = %message, "alert was not delivered");
+                    }
+                }
                 continue;
             }
             report.alerts += 1;
@@ -380,10 +486,41 @@ mod tests {
 
     #[async_trait::async_trait]
     impl Notifier for Collect {
-        async fn send(&self, alert: &Alert) -> Result<(), String> {
+        async fn send(&self, alert: &Alert) -> Result<(), SendError> {
             self.0.lock().unwrap().push(alert.clone());
             Ok(())
         }
+    }
+
+    /// A notifier that lost access to every channel.
+    struct LockedOut;
+
+    #[async_trait::async_trait]
+    impl Notifier for LockedOut {
+        async fn send(&self, _alert: &Alert) -> Result<(), SendError> {
+            Err(SendError::ChannelUnavailable)
+        }
+    }
+
+    /// Serves one listing so that the first check has something to remember.
+    async fn seeded(announce_existing: bool, notifier: Arc<dyn Notifier>) -> (Harness, i64) {
+        let server = wiremock::MockServer::start().await;
+        let base = Url::parse(&server.uri()).unwrap().join("/").unwrap();
+        let store = Store::open_in_memory().await.unwrap();
+        store.set_guild_setting(1, crate::store::GuildSetting::AlertChannel(Some(500))).await.unwrap();
+        let fetcher = Arc::new(Fetcher::with_client(reqwest::Client::new(), "radar-test/1", Duration::ZERO));
+        let sites = vec![SiteSource {
+            source: Box::new(crate::sources::GooNet::with_base(base)),
+            fetcher,
+            pages: 1,
+            respect_robots: true,
+        }];
+        let scanner = Scanner::with_sites(store.clone(), catalog(), &config(announce_existing), notifier, sites);
+        let h = Harness { server, store, notifier: Arc::new(Collect::default()), scanner };
+        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1"]))).await;
+        let watch = watch(&h.store, None).await;
+        h.scanner.scan().await;
+        (h, watch)
     }
 
     fn config(announce_existing: bool) -> Config {
@@ -650,6 +787,50 @@ source_ids = { goo_net = "SUPRA" }
         assert_eq!(report[&SourceKind::GooNet].searches, 1);
     }
 
+    #[tokio::test]
+    async fn losing_access_to_the_alert_channel_pauses_alerts_for_that_server() {
+        let (h, _) = seeded(false, Arc::new(LockedOut)).await;
+        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1", "2"]))).await;
+        let report = h.scanner.scan().await;
+        assert_eq!(report[&SourceKind::GooNet].alerts, 0);
+        let settings = h.store.guild_settings(1).await.unwrap();
+        assert_eq!(settings.alert_channel_id, None, "the server stops receiving alerts until it picks a channel again");
+        assert_eq!(h.store.watch(1).await.unwrap().unwrap().match_count, 1, "the match is still counted");
+    }
+
+    #[tokio::test]
+    async fn sites_are_visited_on_their_own_schedule() {
+        let (mut h, _) = seeded(false, Arc::new(Collect::default())).await;
+        // Give the site a two-second schedule.
+        let mut quick = config(false);
+        quick.scanner.poll_interval = Duration::from_secs(2);
+        h.scanner = Scanner::with_sites(
+            h.store.clone(),
+            catalog(),
+            &quick,
+            h.notifier.clone(),
+            vec![SiteSource {
+                source: Box::new(crate::sources::GooNet::with_base(
+                    Url::parse(&h.server.uri()).unwrap().join("/").unwrap(),
+                )),
+                fetcher: Arc::new(Fetcher::with_client(reqwest::Client::new(), "radar-test/1", Duration::ZERO)),
+                pages: 1,
+                respect_robots: true,
+            }],
+        );
+        // The first tick visits the site while it still shows the old listing.
+        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1"]))).await;
+        h.scanner.tick().await;
+        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1", "2"]))).await;
+        let wait = h.scanner.time_until_next_visit();
+        assert!(wait > Duration::from_millis(1500) && wait <= Duration::from_secs(2), "{wait:?}");
+        assert!(h.scanner.tick().await.is_empty(), "nothing is due yet");
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        let report = h.scanner.tick().await;
+        assert_eq!(report[&SourceKind::GooNet].new_listings, 1);
+        assert_eq!(report[&SourceKind::GooNet].alerts, 1);
+        assert!(h.scanner.tick().await.is_empty(), "the waiting time restarted");
+    }
     #[tokio::test(start_paused = true)]
     async fn messages_to_a_channel_are_spaced_and_channels_do_not_wait_for_each_other() {
         let pacer = MessagePacer::new(Duration::from_secs(2));
