@@ -54,6 +54,14 @@ pub async fn run(http: Http, store: Store, catalog: Catalog, config: Config) -> 
                 // Slash commands belong to an application; its ID arrives with READY.
                 ctx.http.set_application_id(ready.application.id);
                 poise::builtins::register_globally(ctx, &framework.options().commands).await?;
+                tracing::info!(
+                    bot = %ready.user.name,
+                    servers = ready.guilds.len(),
+                    "online; slash commands are registered (they can take up to an hour to appear the first time)"
+                );
+                if ready.guilds.is_empty() {
+                    tracing::info!("the bot is not in a server yet: add it with an invite link that has the `bot` and `applications.commands` scopes");
+                }
                 let notifier = Arc::new(super::DiscordNotifier::new(ctx.http.clone(), MESSAGE_GAP));
                 let scanner = Arc::new(Scanner::new(
                     store.clone(),
