@@ -1,0 +1,64 @@
+# jdm-auction-radar configuration
+#
+# Copy this file to `config.toml` next to the program and edit it.
+# Settings for a Discord server (alert channel, role, watches) live in the
+# bot's database and are changed with slash commands, not here.
+
+[discord]
+# The bot token is read from this environment variable. Set it before you
+# start the bot, for example in PowerShell:
+#   $env:JDM_RADAR_DISCORD_TOKEN = "your-token"
+token_env = "JDM_RADAR_DISCORD_TOKEN"
+
+# If you prefer a file, put the token in a file with one line and uncomment:
+# token_file = "secrets/discord-token"
+
+[storage]
+# Where watches, servers and the memory of already-seen listings are kept.
+path = "data/radar.db"
+
+[scanner]
+# How often each enabled site is checked.
+poll_interval = "15m"
+# Pause between two requests to the same site while it is being checked.
+request_spacing = "4s"
+# How long a listing is remembered, so it is announced only once.
+seen_retention = "14d"
+# `true` also alerts for cars already listed when a watch is first checked.
+# `false` (default) only alerts for cars listed from then on.
+announce_existing = false
+
+# ---------------------------------------------------------------------------
+# Sites (also called "sources")
+#
+# Every site is OFF until you set enabled = true. Remove the lines you do not
+# need. Each site accepts these settings:
+#   enabled          = true | false          (default false)
+#   poll_interval    = "15m"                 (default: scanner.poll_interval)
+#   pages            = 1                     (1-5 result pages per check)
+#   respect_robots   = true                  (skip the site if its robots.txt
+#                                             forbids the listing pages)
+#   user_agent       = "..."                 (override the User-Agent)
+# ---------------------------------------------------------------------------
+
+# CARSENSOR (carsensor.net). Used cars at Japanese dealers in yen, newest
+# first. Works with the bot's own user agent.
+[sources.car_sensor]
+enabled = true
+
+# Car From Japan (carfromjapan.com). Export stock in yen with a listing date,
+# newest first. Its CDN only serves browser-like user agents.
+[sources.car_from_japan]
+enabled = true
+
+# Goo-net Exchange (goo-net-exchange.com). Used cars at Japanese dealers in
+# yen. Its CDN only serves browser-like user agents. Results are not sorted
+# newest first, so raise `pages` for models with many listings.
+[sources.goo_net]
+enabled = false
+pages = 2
+
+# Yahoo! Auctions Japan. Public auctions from dealers and private sellers;
+# prices are bids. Japanese titles.
+[sources.yahoo_auctions]
+enabled = true
