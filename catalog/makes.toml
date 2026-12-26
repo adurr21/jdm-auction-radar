@@ -1,0 +1,96 @@
+# The makes the catalogue covers and how each site spells them.
+#
+# `catalog sync` reads every make's model list from each site that has one,
+# using the identifier in `ids`. A site left out of `ids` is skipped for that
+# make. Yahoo! Auctions has no model index; its search keyword is taken from
+# the model's Japanese name on CARSENSOR.
+
+[[make]]
+id = "toyota"
+name = "Toyota"
+ids = { goo_net = "TOYOTA", car_sensor = "TO", car_from_japan = "toyota" }
+
+[[make]]
+id = "lexus"
+name = "Lexus"
+ids = { goo_net = "LEXUS", car_sensor = "LE", car_from_japan = "lexus" }
+
+[[make]]
+id = "nissan"
+name = "Nissan"
+ids = { goo_net = "NISSAN", car_sensor = "NI", car_from_japan = "nissan" }
+
+[[make]]
+id = "honda"
+name = "Honda"
+ids = { goo_net = "HONDA", car_sensor = "HO", car_from_japan = "honda" }
+
+[[make]]
+id = "mazda"
+name = "Mazda"
+ids = { goo_net = "MAZDA", car_sensor = "MA", car_from_japan = "mazda" }
+
+[[make]]
+id = "mitsubishi"
+name = "Mitsubishi"
+ids = { goo_net = "MITSUBISHI", car_sensor = "MI", car_from_japan = "mitsubishi" }
+
+[[make]]
+id = "subaru"
+name = "Subaru"
+ids = { goo_net = "SUBARU", car_sensor = "SB", car_from_japan = "subaru" }
+
+[[make]]
+id = "suzuki"
+name = "Suzuki"
+ids = { goo_net = "SUZUKI", car_sensor = "SZ", car_from_japan = "suzuki" }
+
+[[make]]
+id = "daihatsu"
+name = "Daihatsu"
+ids = { goo_net = "DAIHATSU", car_sensor = "DA", car_from_japan = "daihatsu" }
+
+[[make]]
+id = "isuzu"
+name = "Isuzu"
+ids = { goo_net = "ISUZU", car_from_japan = "isuzu" }
+
+[[make]]
+id = "bmw"
+name = "BMW"
+ids = { goo_net = "BMW", car_sensor = "BM", car_from_japan = "bmw" }
+
+[[make]]
+id = "mercedes-benz"
+name = "Mercedes-Benz"
+ids = { goo_net = "MERCEDES_BENZ", car_sensor = "ME", car_from_japan = "mercedes-benz" }
+
+[[make]]
+id = "volkswagen"
+name = "Volkswagen"
+ids = { goo_net = "VOLKSWAGEN", car_sensor = "VW", car_from_japan = "volkswagen" }
+
+[[make]]
+id = "audi"
+name = "Audi"
+ids = { goo_net = "AUDI", car_sensor = "AD", car_from_japan = "audi" }
+
+[[make]]
+id = "mini"
+name = "MINI"
+ids = { goo_net = "MINI", car_sensor = "MN", car_from_japan = "mini" }
+
+[[make]]
+id = "volvo"
+name = "Volvo"
+ids = { goo_net = "VOLVO", car_sensor = "VO", car_from_japan = "volvo" }
+
+[[make]]
+id = "porsche"
+name = "Porsche"
+ids = { goo_net = "PORSCHE", car_sensor = "PO", car_from_japan = "porsche" }
+
+[[make]]
+id = "peugeot"
+name = "Peugeot"
+ids = { goo_net = "PEUGEOT", car_sensor = "PE", car_from_japan = "peugeot" }

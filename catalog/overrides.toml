@@ -1,0 +1,250 @@
+# Corrections applied on top of what the sites list, by `catalog sync`.
+#
+# Each entry names a model on at least one site. Every model the sites list
+# under any of those identifiers is merged into one catalogue entry, and the
+# identifiers given here replace the generated ones. Use entries to:
+#
+#   * join a model the sites spell differently (so it is searched everywhere),
+#   * give a model a clearer name,
+#   * set the keyword Yahoo! Auctions is searched with,
+#   * hide a model (`hide = true`), for example one that is not a model.
+#
+# An entry that matches nothing is reported when the catalogue is generated.
+
+[[fix]]
+make = "toyota"
+name = "Mark II"
+goo_net = "MARK_II"
+car_sensor = "S131"
+car_from_japan = "mark-ii"
+
+[[fix]]
+make = "toyota"
+name = "Mark II Blit"
+goo_net = "MARKII_BLIT"
+car_sensor = "S135"
+car_from_japan = "mark-ii-blit"
+
+[[fix]]
+make = "toyota"
+name = "Mark II Qualis"
+goo_net = "MARKII_QUALIS"
+car_sensor = "S134"
+car_from_japan = "mark-ii-qualis"
+
+[[fix]]
+make = "toyota"
+name = "Mark II Wagon"
+goo_net = "MARKII_WAGON"
+car_sensor = "S136"
+car_from_japan = "mark-ii-wagon"
+
+[[fix]]
+make = "toyota"
+name = "Mark II Van"
+goo_net = "MARKII_VAN"
+car_sensor = "S187"
+car_from_japan = "mark-van"
+
+[[fix]]
+make = "toyota"
+name = "Corolla Fielder"
+goo_net = "COROLLA_FIELDER"
+car_sensor = "S046"
+car_from_japan = "corolla-fielder"
+
+[[fix]]
+make = "toyota"
+name = "Corolla Ceres"
+goo_net = "COROLLA_CERES"
+car_sensor = "S043"
+car_from_japan = "corolla-ceres"
+
+[[fix]]
+make = "toyota"
+name = "GR Yaris"
+goo_net = "GR_YARIS"
+car_sensor = "S252"
+car_from_japan = "gr-yaris"
+
+[[fix]]
+make = "toyota"
+name = "Grand Hiace"
+goo_net = "GRAND_HIACE"
+car_sensor = "S062"
+car_from_japan = "grand-hiace"
+
+[[fix]]
+make = "toyota"
+name = "Hiace Wagon"
+goo_net = "HIACE_WAGON"
+car_sensor = "S110"
+car_from_japan = "hiace-wagon"
+
+[[fix]]
+make = "toyota"
+name = "Crown Station Wagon"
+goo_net = "CROWN_STATIONWAGON"
+car_sensor = "S059"
+car_from_japan = "crown-station-wagon"
+
+[[fix]]
+make = "toyota"
+name = "Regius Ace Van"
+goo_net = "REGIUSACE_VAN"
+car_sensor = "S153"
+car_from_japan = "regius-ace-van"
+
+[[fix]]
+make = "toyota"
+name = "Estima Lucida"
+goo_net = "ESTIMA_LUCIDA"
+car_sensor = "S026"
+car_from_japan = "estima-lucida"
+
+[[fix]]
+make = "toyota"
+name = "Land Cruiser"
+goo_net = "LAND_CRUISER"
+car_sensor = "S150"
+car_from_japan = "land-cruiser"
+yahoo_auctions = "ランドクルーザー"
+
+[[fix]]
+make = "toyota"
+name = "Land Cruiser Prado"
+goo_net = "LAND_CRUISER_PRADO"
+car_sensor = "S152"
+car_from_japan = "land-cruiser-prado"
+yahoo_auctions = "ランドクルーザープラド"
+
+
+
+[[fix]]
+make = "toyota"
+name = "Corolla Sports"
+goo_net = "COROLLASPORT"
+car_sensor = "S243"
+car_from_japan = "corolla-sport"
+
+[[fix]]
+make = "toyota"
+name = "Altezza Gita"
+goo_net = "ALTEZZA_GITA"
+car_sensor = "S008"
+car_from_japan = "altezza-gita"
+
+[[fix]]
+make = "toyota"
+name = "Crown Athlete"
+car_sensor = "S056"
+car_from_japan = "crown-athlete-series"
+
+[[fix]]
+make = "toyota"
+name = "Crown Royal"
+car_sensor = "S057"
+car_from_japan = "crown-royal-series"
+
+[[fix]]
+make = "toyota"
+name = "Sports 800"
+goo_net = "SPORTS_800"
+car_sensor = "S165"
+
+# Car From Japan lists the Mark II van under two keys; keep one.
+[[fix]]
+make = "toyota"
+hide = true
+car_from_japan = "mark-ii-van"
+
+[[fix]]
+make = "nissan"
+name = "Skyline Wagon"
+goo_net = "SKYLINE_STATION_WAGON"
+car_sensor = "S117"
+
+[[fix]]
+make = "nissan"
+name = "Cedric Wagon"
+goo_net = "CEDRIC_WAGON"
+car_sensor = "S058"
+
+[[fix]]
+make = "nissan"
+name = "Gloria Wagon"
+goo_net = "GLORIA_WAGON"
+car_sensor = "S046"
+
+[[fix]]
+make = "honda"
+name = "Integra Type R"
+car_sensor = "S010"
+
+[[fix]]
+make = "honda"
+name = "NSX-R"
+car_sensor = "S043"
+
+[[fix]]
+make = "mazda"
+name = "AZ-1 (Autozam)"
+goo_net = "AUTOZAM_AZ-1"
+car_sensor = "S023"
+car_from_japan = "az-1"
+
+[[fix]]
+make = "mazda"
+name = "Atenza Sport"
+goo_net = "ATENZA_SPORT"
+car_sensor = "S007"
+
+[[fix]]
+make = "mazda"
+name = "Atenza Sport Wagon"
+goo_net = "ATENZA_SPORT_WAGON"
+car_sensor = "S009"
+
+[[fix]]
+make = "mazda"
+name = "Axela Sport"
+goo_net = "AXELA_SPORT"
+car_sensor = "S005"
+
+[[fix]]
+make = "mazda"
+name = "Bongo Brawny Wagon"
+goo_net = "BONGO_BRAWNY_WAGON"
+car_sensor = "S051"
+
+[[fix]]
+make = "mazda"
+name = "Savanna RX-7 Cabriolet"
+car_sensor = "S020"
+
+# A second spelling of the same car on Car From Japan.
+[[fix]]
+make = "mazda"
+hide = true
+car_from_japan = "enfini-rx-7"
+
+[[fix]]
+make = "mitsubishi"
+name = "Pajero iO"
+goo_net = "PAJERO_IO"
+car_sensor = "S013"
+car_from_japan = "pajero-io"
+
+[[fix]]
+make = "mitsubishi"
+name = "Pajero Junior"
+goo_net = "PAJERO_JR"
+car_sensor = "S052"
+car_from_japan = "pajero-jr"
+
+[[fix]]
+make = "mitsubishi"
+name = "Delica Van"
+goo_net = "DELICA_VAN"
+car_sensor = "S051"
+car_from_japan = "delica-van"

@@ -50,7 +50,7 @@ pub struct SearchResults {
 }
 
 /// One model as a site's make/model index lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SiteModel {
     /// The identifier the site uses in result URLs.
     pub id: String,

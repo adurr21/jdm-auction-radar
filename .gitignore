@@ -9,3 +9,5 @@
 # Logs and environment files
 *.log
 .env
+
+catalog/raw-model-lists.json
