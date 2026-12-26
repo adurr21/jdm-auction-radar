@@ -71,10 +71,14 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// `Toyota Supra`, used in lists and alerts.
+    /// `Toyota Supra`, or `All Toyota models`, used in lists and alerts.
     #[must_use]
     pub fn label(&self) -> String {
-        format!("{} {}", self.make_name, self.model_name)
+        if self.model_id == crate::matching::ANY_MODEL {
+            format!("All {} models", self.make_name)
+        } else {
+            format!("{} {}", self.make_name, self.model_name)
+        }
     }
 }
 
@@ -413,6 +417,29 @@ impl Store {
         Ok(result.rows_affected() > 0)
     }
 
+    /// Replaces a watch's limits with the given ones (fields left out in the
+    /// command clear the limit). Returns `false` when the watch does not
+    /// belong to that server.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database cannot be written.
+    pub async fn set_watch_filters(&self, id: i64, guild_id: u64, filters: &Filters) -> Result<bool, StoreError> {
+        let result = sqlx::query(
+            "UPDATE watches SET min_year = ?, max_year = ?, max_price_jpy = ?, max_mileage_km = ? WHERE id = ? AND guild_id = ?",
+        )
+        .bind(filters.min_year.map(i64::from))
+        .bind(filters.max_year.map(i64::from))
+        .bind(filters.max_price_jpy.map(|price| price as i64))
+        .bind(filters.max_mileage_km.map(i64::from))
+        .bind(id)
+        .bind(snowflake(guild_id))
+        .execute(&self.pool)
+        .await
+        .map_err(|err| StoreError::new("updating a watch", err))?;
+        Ok(result.rows_affected() > 0)
+    }
+
     /// Notes that the given watches matched a listing at `at`.
     ///
     /// # Errors
@@ -712,6 +739,13 @@ mod tests {
         let watch = store.watch(watch.id).await.unwrap().unwrap();
         assert_eq!(watch.match_count, 2);
         assert!(watch.last_match_at.is_some());
+
+        // Limits can be replaced later; a watch of another server cannot be changed.
+        let strict = Filters { max_price_jpy: Some(1), ..Filters::default() };
+        assert!(store.set_watch_filters(watch.id, 1, &strict).await.unwrap());
+        assert!(!store.set_watch_filters(second.id, 2, &strict).await.unwrap());
+        let watch = store.watch(watch.id).await.unwrap().unwrap();
+        assert_eq!(watch.filters, strict, "limits left out are cleared");
 
         assert!(!store.delete_watch(other_server.id, 1).await.unwrap());
         assert!(store.delete_watch(other_server.id, 2).await.unwrap());

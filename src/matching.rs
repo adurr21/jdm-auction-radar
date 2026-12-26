@@ -32,6 +32,9 @@ impl Search {
     }
 }
 
+/// A watch on every model of a make uses this as its model identifier.
+pub const ANY_MODEL: &str = "*";
+
 /// Groups enabled watches into one search per site and model.
 ///
 /// A watch is searched on every given site that knows its model. Watches that
@@ -40,28 +43,43 @@ impl Search {
 pub fn plan(watches: &[Watch], sources: &[SourceKind], catalog: &Catalog) -> Vec<Search> {
     let mut groups: BTreeMap<(SourceKind, String, String), Search> = BTreeMap::new();
     for watch in watches.iter().filter(|watch| watch.enabled) {
-        let Some((make, model)) = catalog.model(&watch.make_id, &watch.model_id) else {
-            tracing::warn!(watch = watch.id, "watch refers to a model that is no longer in the catalogue");
+        let Some(make) = catalog.make(&watch.make_id) else {
+            tracing::warn!(watch = watch.id, "watch refers to a make that is no longer in the catalogue");
             continue;
         };
-        for source in sources {
-            let (Some(make_id), Some(model_id)) = (make.source_id(source.key()), model.source_id(source.key()))
-            else {
-                continue;
-            };
-            groups
-                .entry((*source, make_id.to_string(), model_id.to_string()))
-                .or_insert_with(|| Search {
-                    source: *source,
-                    target: Target {
-                        make: make_id.to_string(),
-                        model: model_id.to_string(),
-                    },
-                    label: format!("{} {}", make.name, model.name),
-                    watches: Vec::new(),
-                })
-                .watches
-                .push(watch.clone());
+        let models: Vec<&crate::catalog::Model> = if watch.model_id == ANY_MODEL {
+            make.models.iter().collect()
+        } else {
+            match catalog.model(&watch.make_id, &watch.model_id) {
+                Some((_, model)) => vec![model],
+                None => {
+                    tracing::warn!(watch = watch.id, "watch refers to a model that is no longer in the catalogue");
+                    continue;
+                }
+            }
+        };
+        for model in models {
+            for source in sources {
+                // Sites that search by keyword know models only, so the make
+                // identifier may be missing there.
+                let Some(model_id) = model.source_id(source.key()) else {
+                    continue;
+                };
+                let make_id = make.source_id(source.key()).unwrap_or_default();
+                groups
+                    .entry((*source, make_id.to_string(), model_id.to_string()))
+                    .or_insert_with(|| Search {
+                        source: *source,
+                        target: Target {
+                            make: make_id.to_string(),
+                            model: model_id.to_string(),
+                        },
+                        label: format!("{} {}", make.name, model.name),
+                        watches: Vec::new(),
+                    })
+                    .watches
+                    .push(watch.clone());
+            }
         }
     }
     groups.into_values().collect()
@@ -110,7 +128,7 @@ source_ids = { goo_net = "TOYOTA", car_sensor = "TO" }
 [[make.model]]
 id = "supra"
 name = "Supra"
-source_ids = { goo_net = "SUPRA", car_sensor = "S086" }
+source_ids = { goo_net = "SUPRA", car_sensor = "S086", yahoo_auctions = "スープラ" }
 
 [[make.model]]
 id = "trd-86"
@@ -169,6 +187,25 @@ source_ids = { goo_net = "TRD_86" }
             searches[0].key(),
             format!("{}|{}|{}", searches[0].source.key(), searches[0].target.make, searches[0].target.model)
         );
+    }
+
+    #[test]
+    fn a_watch_on_every_model_searches_each_model_of_that_make() {
+        let searches = plan(&[watch(5, "toyota", ANY_MODEL, true)], &[SourceKind::GooNet], &catalog());
+        let mut labels: Vec<&str> = searches.iter().map(|search| search.label.as_str()).collect();
+        labels.sort();
+        assert_eq!(labels, ["Toyota Supra", "Toyota TRD 86"]);
+        assert!(searches.iter().all(|search| search.watches.len() == 1 && search.watches[0].id == 5));
+        assert!(searches.iter().all(|search| search.key().starts_with("goo_net|TOYOTA|")));
+    }
+
+    #[test]
+    fn sites_searched_by_keyword_get_the_model_without_a_make() {
+        let searches = plan(&[watch(1, "toyota", "supra", true)], &[SourceKind::YahooAuctions], &catalog());
+        assert_eq!(searches.len(), 1);
+        assert_eq!(searches[0].target.model, "スープラ");
+        assert_eq!(searches[0].target.make, "", "Yahoo! searches titles, so no make is needed");
+        assert_eq!(searches[0].key(), "yahoo_auctions||スープラ");
     }
 
     #[test]
