@@ -285,22 +285,57 @@ async fn doctor(config_path: &Path, online: bool) -> anyhow::Result<()> {
             }
         }
     }
+    let catalog = Catalog::built_in();
     for kind in enabled {
         let source = jdm_auction_radar::sources::all()
             .into_iter()
             .find(|s| s.kind() == kind)
             .expect("known source");
-        let agent = config
-            .source(kind.key())
+        let settings = config.source(kind.key());
+        let agent = settings
             .user_agent
             .clone()
             .unwrap_or_else(|| jdm_auction_radar::sources::default_user_agent(kind).to_string());
+        let identity = match jdm_auction_radar::sources::classify_user_agent(&agent) {
+            jdm_auction_radar::sources::Identity::OwnName => "the bot's own name".to_string(),
+            jdm_auction_radar::sources::Identity::Browser => "a desktop browser's".to_string(),
+            jdm_auction_radar::sources::Identity::Custom => {
+                "a custom one from config.toml".to_string()
+            }
+        };
+        println!("{kind}: identifies itself with {identity}");
         let Ok(fetcher) = Fetcher::new(&agent, config.scanner.request_spacing) else {
             println!("{kind}: problem: could not build the HTTP client");
             problems += 1;
             continue;
         };
-        let verdict = match fetcher.robots_verdict(&source.base_url()).await {
+        // robots.txt rules are per page, so check a real listing page.
+        let sample = catalog
+            .makes()
+            .iter()
+            .flat_map(|make| make.models.iter().map(move |model| (make, model)))
+            .find_map(|(make, model)| {
+                // Keyword-searched sites know models but not makes.
+                let make_id = make.source_id(kind.key()).unwrap_or_default();
+                let model_id = model.source_id(kind.key())?;
+                source
+                    .page_urls(
+                        &Target {
+                            make: make_id.to_string(),
+                            model: model_id.to_string(),
+                        },
+                        1,
+                    )
+                    .ok()?
+                    .into_iter()
+                    .next()
+            });
+        let Some(sample) = sample else {
+            println!("{kind}: problem: the catalogue has no model for this site");
+            problems += 1;
+            continue;
+        };
+        let verdict = match fetcher.robots_verdict(&sample).await {
             Ok(verdict) => verdict,
             Err(err) => {
                 println!("{kind}: problem: {err}");

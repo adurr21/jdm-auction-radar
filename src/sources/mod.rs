@@ -116,6 +116,43 @@ pub fn all() -> Vec<Box<dyn Source>> {
     ]
 }
 
+/// How a site is told who is asking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Identity {
+    /// The bot's own name.
+    OwnName,
+    /// A common desktop browser.
+    Browser,
+    /// Whatever `user_agent` in the configuration says.
+    Custom,
+}
+
+/// Classifies a User-Agent string as one of the bot's two identities or a
+/// custom one from the configuration.
+#[must_use]
+pub fn classify_user_agent(agent: &str) -> Identity {
+    let known: Vec<(Identity, &str)> = SourceKind::ALL
+        .iter()
+        .map(|kind| default_user_agent(*kind))
+        .map(|agent| {
+            (
+                if agent.starts_with("Mozilla/5.0 (compatible;") {
+                    Identity::OwnName
+                } else {
+                    Identity::Browser
+                },
+                agent,
+            )
+        })
+        .collect();
+    for (identity, known_agent) in known {
+        if agent == known_agent {
+            return identity;
+        }
+    }
+    Identity::Custom
+}
+
 /// Returns the user agent a source should send by default. Sites served by a
 /// CDN that refuses unknown clients get a browser identification; the others
 /// get the bot's own name. See `docs/sources.md` for the reasoning.
@@ -130,5 +167,25 @@ pub fn default_user_agent(kind: SourceKind) -> &'static str {
     match kind {
         SourceKind::GooNet | SourceKind::CarFromJapan => BROWSER,
         SourceKind::CarSensor | SourceKind::YahooAuctions => BOT,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_two_identities_are_told_apart() {
+        let own = default_user_agent(SourceKind::CarSensor);
+        let browser = default_user_agent(SourceKind::GooNet);
+        assert_ne!(own, browser, "each identity has its own string");
+        assert_eq!(classify_user_agent(own), Identity::OwnName);
+        assert_eq!(classify_user_agent(browser), Identity::Browser);
+        assert_eq!(classify_user_agent("something else"), Identity::Custom);
+        assert!(
+            own.contains("jdm-auction-radar/"),
+            "the bot names itself: {own}"
+        );
+        assert!(own.contains(env!("CARGO_PKG_VERSION")));
     }
 }
