@@ -91,8 +91,13 @@ impl FakeDiscord {
                                 // Identify: Discord answers with READY and the session is open.
                                 Some(2) => {
                                     let number = ready_sequence.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                                    let listed = ready_sequence.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
                                     let ready = send(json!({ "t": "READY", "s": number, "op": 0, "d": ready() }));
-                                    if ws.send(ready).await.is_err() { return; }
+                                    // Right after sign-in, Discord names each server the bot is in.
+                                    let server = send(json!({ "t": "GUILD_CREATE", "s": listed, "op": 0, "d": guild(GUILD_ID, "Test Server") }));
+                                    if ws.send(ready).await.is_err() || ws.send(server).await.is_err() {
+                                        return;
+                                    }
                                 }
                                 _ => {}
                             }
@@ -134,7 +139,7 @@ impl FakeDiscord {
                 }),
             ),
         };
-        let routes: [(&str, &str, u16, Value); 8] = [
+        let routes: [(&str, &str, u16, Value); 9] = [
             (
                 "GET",
                 r"^/api/v\d+/gateway$",
@@ -152,6 +157,14 @@ impl FakeDiscord {
                 r"^/api/v\d+/applications/(@me|\d+)/commands$",
                 commands_status,
                 commands,
+            ),
+            // A server's own commands, which the bot registers in each server
+            // Discord says it is in.
+            (
+                "PUT",
+                r"^/api/v\d+/applications/(@me|\d+)/guilds/\d+/commands$",
+                200,
+                json!([]),
             ),
             (
                 "POST",
@@ -257,6 +270,47 @@ impl FakeDiscord {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
+}
+
+/// A server as Discord describes one when it says the bot is a member.
+pub fn guild(id: u64, name: &str) -> Value {
+    json!({
+        "id": id.to_string(),
+        "name": name,
+        "icon": null,
+        "splash": null,
+        "discovery_splash": null,
+        "owner_id": OWNER_ID.to_string(),
+        "afk_channel_id": null,
+        "afk_timeout": 60,
+        "widget_enabled": false,
+        "verification_level": 0,
+        "default_message_notifications": 0,
+        "explicit_content_filter": 0,
+        "roles": [],
+        "emojis": [],
+        "features": [],
+        "mfa_level": 0,
+        "application_id": null,
+        "system_channel_id": null,
+        "system_channel_flags": 0,
+        "premium_tier": 0,
+        "preferred_locale": "en-US",
+        "nsfw_level": 0,
+        "stickers": [],
+        "premium_progress_bar_enabled": false,
+        "joined_at": "2026-01-01T00:00:00.000000Z",
+        "large": false,
+        "unavailable": false,
+        "member_count": 2,
+        "voice_states": [],
+        "members": [],
+        "channels": [],
+        "threads": [],
+        "presences": [],
+        "stage_instances": [],
+        "guild_scheduled_events": []
+    })
 }
 
 /// What Discord sends after a successful IDENTIFY.

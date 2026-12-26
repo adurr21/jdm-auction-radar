@@ -1,11 +1,12 @@
 //! Connecting to Discord and keeping the bot alive: the gateway client, the
 //! scan loop, and the handling of dropdowns and buttons.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use poise::serenity_prelude as serenity;
-use serenity::all::{ComponentInteraction, GatewayIntents};
+use serenity::all::{ComponentInteraction, GatewayIntents, GuildId};
 use serenity::http::{Http, HttpBuilder};
 
 use super::wizard::{self, Move, Step};
@@ -21,6 +22,11 @@ type FrameworkContext<'a> = poise::FrameworkContext<'a, Arc<App>, BoxError>;
 /// The smallest gap between two alert messages in one channel.
 const MESSAGE_GAP: Duration = Duration::from_millis(1100);
 
+/// How long to wait for Discord to name the servers the bot is in. Discord
+/// names them right after sign-in, so none after this wait means the bot has
+/// not been added to a server.
+const SERVER_LIST_WAIT: Duration = Duration::from_secs(3);
+
 /// Builds the HTTP client that talks to Discord's API.
 ///
 /// `proxy` replaces Discord's API address; only tests use it.
@@ -35,8 +41,8 @@ pub fn http_client(token: &str, proxy: Option<&str>) -> Http {
 
 /// Connects to Discord and runs until the process is stopped.
 ///
-/// Slash commands need no gateway intents, so the bot asks for none and
-/// receives nothing beyond its own interactions.
+/// The bot asks only for the server-list intent, which every bot may have.
+/// It lets the bot notice when it is added to a server or removed from one.
 ///
 /// # Errors
 ///
@@ -67,7 +73,7 @@ pub async fn run(http: Http, store: Store, catalog: Catalog, config: Config) -> 
         })
         .build();
 
-    let mut client = serenity::ClientBuilder::new_with_http(http, GatewayIntents::empty())
+    let mut client = serenity::ClientBuilder::new_with_http(http, GatewayIntents::GUILDS)
         .framework(framework)
         .await?;
     let shard_manager = client.shard_manager.clone();
@@ -99,6 +105,32 @@ enum Either<A, B> {
     Right(B),
 }
 
+/// The servers Discord has said the bot is a member of since the bot came
+/// online. Discord repeats itself when the connection is rebuilt, so one
+/// server can be named more than once and is still one server.
+#[derive(Debug, Default)]
+pub struct Servers(Mutex<HashSet<GuildId>>);
+
+impl Servers {
+    /// Notes that the bot is in a server.
+    pub fn joined(&self, id: GuildId) {
+        self.0.lock().expect("the server list is usable").insert(id);
+    }
+
+    /// Notes that the bot is no longer in a server.
+    pub fn left(&self, id: GuildId) {
+        self.0
+            .lock()
+            .expect("the server list is usable")
+            .remove(&id);
+    }
+
+    /// Whether Discord has named no server for the bot.
+    pub fn is_empty(&self) -> bool {
+        self.0.lock().expect("the server list is usable").is_empty()
+    }
+}
+
 /// Everything that happens once Discord has accepted the connection:
 /// register the slash commands, then build what the commands work with.
 async fn start_up(
@@ -112,33 +144,13 @@ async fn start_up(
     // Slash commands belong to an application; its ID arrives with READY.
     ctx.http.set_application_id(ready.application.id);
     poise::builtins::register_globally(ctx, &framework.options().commands).await?;
-    // Servers the bot is already in get the commands at once. The global
-    // registration above covers servers the bot joins later, but can take
-    // up to an hour to show up.
-    let commands = poise::builtins::create_application_commands(&framework.options().commands);
-    for guild in &ready.guilds {
-        if let Err(err) = guild
-            .id
-            .set_commands(ctx.http.clone(), commands.clone())
-            .await
-        {
-            tracing::warn!(
-                server = %guild.id,
-                error = %err,
-                "could not register the commands in a server right away; the global registration still covers it"
-            );
-        }
-    }
+    // Discord then names each server the bot is in, and the bot registers its
+    // commands in that server at once; see `on_server`. The global registration
+    // above covers servers where that fails, but can take up to an hour to show up.
     tracing::info!(
         bot = %ready.user.name,
-        servers = ready.guilds.len(),
         "online; slash commands are registered"
     );
-    if ready.guilds.is_empty() {
-        tracing::info!(
-            "the bot is not in a server yet: add it with an invite link that has the `bot` and `applications.commands` scopes"
-        );
-    }
     let notifier = Arc::new(super::DiscordNotifier::new(ctx.http.clone(), MESSAGE_GAP));
     let scanner = Arc::new(Scanner::new(
         store.clone(),
@@ -146,14 +158,28 @@ async fn start_up(
         &config,
         notifier.clone(),
     ));
+    let servers = Arc::new(Servers::default());
     tokio::spawn(keep_checking(scanner.clone()));
+    tokio::spawn(report_when_no_server(Arc::clone(&servers)));
     Ok(Arc::new(App {
         store,
         catalog,
         scanner,
         notifier,
         config,
+        servers,
     }))
+}
+
+/// Says so when Discord has named no server for the bot a few seconds after
+/// sign-in: the bot has not been added to one, so no command can be used.
+async fn report_when_no_server(servers: Arc<Servers>) {
+    tokio::time::sleep(SERVER_LIST_WAIT).await;
+    if servers.is_empty() {
+        tracing::info!(
+            "the bot is not in a server yet: add it with an invite link that has the `bot` and `applications.commands` scopes"
+        );
+    }
 }
 
 /// An error and the chain of its causes. A bare "setup error" says nothing
@@ -242,21 +268,72 @@ async fn report_error(error: poise::FrameworkError<'_, Arc<App>, BoxError>) {
     }
 }
 
-/// Handles everything that is not a command: dropdowns and buttons.
+/// Handles everything that is not a command: the servers the bot is in, and
+/// dropdowns and buttons.
 async fn on_event(ctx: FrameworkContext<'_>, event: &serenity::FullEvent) -> Result<(), BoxError> {
-    let serenity::FullEvent::InteractionCreate {
-        interaction: serenity::all::Interaction::Component(interaction),
-    } = event
-    else {
-        return Ok(());
-    };
-    if commands::is_wizard(&interaction.data.custom_id) {
-        on_wizard(ctx, interaction).await
-    } else if commands::list_page(&interaction.data.custom_id).is_some() {
-        on_list_page(ctx, interaction).await
-    } else {
-        Ok(())
+    match event {
+        // Discord sends this for every server the bot is in: right after it
+        // connects, and when it is added to a server while it runs.
+        serenity::FullEvent::GuildCreate { guild, .. } => on_server(ctx, guild).await,
+        serenity::FullEvent::GuildDelete { incomplete, full } => {
+            on_server_lost(ctx, incomplete, full.as_ref()).await;
+            Ok(())
+        }
+        serenity::FullEvent::InteractionCreate {
+            interaction: serenity::all::Interaction::Component(interaction),
+        } => {
+            if commands::is_wizard(&interaction.data.custom_id) {
+                on_wizard(ctx, interaction).await
+            } else if commands::list_page(&interaction.data.custom_id).is_some() {
+                on_list_page(ctx, interaction).await
+            } else {
+                Ok(())
+            }
+        }
+        _ => Ok(()),
     }
+}
+
+/// Discord has said the bot is in a server. Note the server, and register the
+/// slash commands in it so they appear there at once.
+async fn on_server(ctx: FrameworkContext<'_>, guild: &serenity::Guild) -> Result<(), BoxError> {
+    ctx.user_data.servers.joined(guild.id);
+    let commands = poise::builtins::create_application_commands(&ctx.options().commands);
+    if let Err(err) = guild
+        .id
+        .set_commands(ctx.serenity_context.http.clone(), commands)
+        .await
+    {
+        tracing::warn!(
+            server = %guild.name,
+            error = %err,
+            "could not register the commands in this server right away; the global registration still covers it"
+        );
+    }
+    tracing::info!(
+        server = %guild.name,
+        "the bot is in a server; its commands are registered there"
+    );
+    Ok(())
+}
+
+/// Discord has said the bot is out of a server, unless Discord itself has
+/// lost the server for a while, in which case the bot is still a member.
+async fn on_server_lost(
+    ctx: FrameworkContext<'_>,
+    incomplete: &serenity::all::UnavailableGuild,
+    full: Option<&serenity::Guild>,
+) {
+    if incomplete.unavailable {
+        tracing::warn!(
+            server = %incomplete.id,
+            "Discord cannot reach this server for a while; the bot is still a member"
+        );
+        return;
+    }
+    ctx.user_data.servers.left(incomplete.id);
+    let name = full.map_or_else(|| incomplete.id.to_string(), |guild| guild.name.clone());
+    tracing::info!(server = %name, "the bot is no longer in a server");
 }
 
 /// A dropdown or button of the watch flow was used.
@@ -397,4 +474,23 @@ async fn on_list_page(
         )
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GuildId, Servers};
+
+    #[test]
+    fn a_server_named_again_is_still_one_server() {
+        let servers = Servers::default();
+        assert!(servers.is_empty(), "no server at first");
+        servers.joined(GuildId::new(1));
+        servers.joined(GuildId::new(1));
+        servers.joined(GuildId::new(2));
+        assert!(!servers.is_empty(), "two servers");
+        servers.left(GuildId::new(1));
+        assert!(!servers.is_empty(), "one server is left");
+        servers.left(GuildId::new(2));
+        assert!(servers.is_empty(), "no server is left");
+    }
 }

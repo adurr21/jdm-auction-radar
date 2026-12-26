@@ -46,7 +46,7 @@ Each site is switched on or off in `config.toml`. See [docs/sources.md](docs/sou
    - **Mention @everyone, @here and All Roles** (only needed to ping a role that members cannot ping themselves)
 5. Copy the generated URL, open it, and add the bot to your server.
 
-The bot reads no message content, so nothing needs switching on under *Privileged Gateway Intents*.
+The bot reads no messages, so nothing needs switching on under *Privileged Gateway Intents*. It asks only for the list of servers it is a member of, which every bot may have.
 
 ### 2. Configure the bot
 

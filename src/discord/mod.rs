@@ -8,7 +8,7 @@ pub mod wizard;
 
 use std::sync::Arc;
 
-pub use bot::{http_client, run};
+pub use bot::{Servers, http_client, run};
 pub use notifier::DiscordNotifier;
 
 use crate::catalog::Catalog;
@@ -24,6 +24,8 @@ pub struct App {
     pub scanner: Arc<Scanner>,
     pub notifier: Arc<DiscordNotifier>,
     pub config: Config,
+    /// The servers Discord has said the bot is a member of.
+    pub servers: Arc<Servers>,
 }
 
 impl App {

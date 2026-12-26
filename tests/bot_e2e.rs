@@ -129,6 +129,45 @@ async fn the_bot_comes_online_and_registers_its_commands() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_bot_registers_its_commands_in_each_server_discord_names() {
+    let (fake, _store) = online_bot().await;
+    let sent_to = |guild: u64| {
+        let path = format!("/guilds/{guild}/commands");
+        move |request: &wiremock::Request| {
+            request.method.as_str() == "PUT" && request.url.path().ends_with(&path)
+        }
+    };
+    let names = |request: &wiremock::Request| -> Vec<String> {
+        body(request)
+            .as_array()
+            .expect("a list of commands")
+            .iter()
+            .filter_map(|command| command["name"].as_str().map(str::to_string))
+            .collect()
+    };
+    let every_command = ["help", "config", "watch", "test-alert", "status", "scan"];
+
+    // Discord names the server the bot is in right after sign-in.
+    let in_first = fake.request(sent_to(GUILD_ID)).await;
+    assert_eq!(
+        names(&in_first),
+        every_command,
+        "the commands are registered in the server at once"
+    );
+
+    // The bot is added to another server while it is running.
+    let other = GUILD_ID + 40;
+    fake.event("GUILD_CREATE", guild(other, "Second Server"))
+        .await;
+    let in_other = fake.request(sent_to(other)).await;
+    assert_eq!(
+        names(&in_other),
+        every_command,
+        "the commands are registered in the new server at once, with no restart"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_watch_is_created_through_the_dropdowns() {
     let (fake, store) = online_bot().await;
 

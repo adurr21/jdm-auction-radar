@@ -20,7 +20,7 @@ Discord could not be reached, or the token is not a bot token. Run `jdm-auction-
 
 ## The bot is online but commands are missing
 
-- The bot registers its commands directly in every server it is a member of when it starts, so they appear there at once. If you added the bot to your server while it was already running, restart the bot. Otherwise Discord can take up to an hour to show commands registered for all servers.
+- The bot registers its commands in a server as soon as Discord tells it the bot is a member there. That happens when the bot starts and again when it is added to a server while it is running, so the commands should be there at once and no restart is needed.
 - An administrator can run `/config sync` in your server. This registers the commands for your server at once.
 - The bot needs the `applications.commands` scope when it is added. If it was added with `bot` only, remove it and add it again with the invite link from the README.
 - Type `/` and look for the bot's picture next to the command names. Discord only shows the commands of bots that are online.
