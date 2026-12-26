@@ -44,12 +44,12 @@ announce_existing = false
 # CARSENSOR (carsensor.net). Used cars at Japanese dealers in yen, newest
 # first. Works with the bot's own user agent.
 [sources.car_sensor]
-enabled = true
+enabled = false
 
 # Car From Japan (carfromjapan.com). Export stock in yen with a listing date,
 # newest first. Its CDN only serves browser-like user agents.
 [sources.car_from_japan]
-enabled = true
+enabled = false
 
 # Goo-net Exchange (goo-net-exchange.com). Used cars at Japanese dealers in
 # yen. Its CDN only serves browser-like user agents. Results are not sorted
@@ -61,4 +61,4 @@ pages = 2
 # Yahoo! Auctions Japan. Public auctions from dealers and private sellers;
 # prices are bids. Japanese titles.
 [sources.yahoo_auctions]
-enabled = true
+enabled = false

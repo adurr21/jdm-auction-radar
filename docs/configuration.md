@@ -8,6 +8,8 @@ Pass `--config <file>` to any command to use a different file.
 
 ## The whole file
 
+An example of a filled-in file, with the default values where nothing else is shown:
+
 ```toml
 [discord]
 token_env = "JDM_RADAR_DISCORD_TOKEN"
