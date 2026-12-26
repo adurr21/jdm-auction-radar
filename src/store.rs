@@ -189,28 +189,28 @@ impl Store {
         .fetch_optional(&self.pool)
         .await
         .map_err(|err| StoreError::new("reading server settings", err))?;
-        Ok(row.map_or_else(
-            || GuildSettings {
+        let Some(row) = row else {
+            return Ok(GuildSettings {
                 guild_id,
                 alert_channel_id: None,
                 default_role_id: None,
                 default_message: None,
-            },
-            |row| GuildSettings {
-                guild_id,
-                alert_channel_id: row
-                    .try_get::<Option<i64>, _>(0)
-                    .ok()
-                    .flatten()
-                    .and_then(desnowflake),
-                default_role_id: row
-                    .try_get::<Option<i64>, _>(1)
-                    .ok()
-                    .flatten()
-                    .and_then(desnowflake),
-                default_message: row.try_get::<Option<String>, _>(2).ok().flatten(),
-            },
-        ))
+            });
+        };
+        Ok(GuildSettings {
+            guild_id,
+            alert_channel_id: row
+                .try_get::<Option<i64>, _>(0)
+                .ok()
+                .flatten()
+                .and_then(desnowflake),
+            default_role_id: row
+                .try_get::<Option<i64>, _>(1)
+                .ok()
+                .flatten()
+                .and_then(desnowflake),
+            default_message: row.try_get::<Option<String>, _>(2).ok().flatten(),
+        })
     }
 
     /// Changes one setting of a server.

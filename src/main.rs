@@ -124,6 +124,12 @@ async fn main() -> anyhow::Result<()> {
 }
 
 fn load_config(path: &Path) -> anyhow::Result<Config> {
+    if !path.exists() {
+        bail!(
+            "configuration problem: {} was not found. Run `jdm-auction-radar init` to create it.",
+            path.display()
+        );
+    }
     let known: Vec<&str> = SourceKind::ALL.iter().map(|kind| kind.key()).collect();
     Ok(Config::load(path, &known)?)
 }
