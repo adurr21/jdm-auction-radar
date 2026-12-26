@@ -80,7 +80,21 @@ impl Watch {
             format!("{} {}", self.make_name, self.model_name)
         }
     }
+
+    /// The model on its own (`Supra`, or `All models`), for lists that group
+    /// watches by make.
+    #[must_use]
+    pub fn model_label(&self) -> &str {
+        if self.model_id == crate::matching::ANY_MODEL {
+            EVERY_MODEL
+        } else {
+            &self.model_name
+        }
+    }
 }
+
+/// What a watch on every model of a make is called in lists.
+const EVERY_MODEL: &str = "All models";
 
 /// A new watch before it has an ID.
 #[derive(Debug, Clone)]
@@ -483,6 +497,100 @@ impl Store {
         .await
         .map_err(|err| StoreError::new("updating a watch", err))?;
         Ok(result.rows_affected() > 0)
+    }
+
+    /// Pauses or resumes every watch of one make, or of every make, in a
+    /// server. Returns how many watches that are.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database cannot be written.
+    pub async fn set_watches_enabled(
+        &self,
+        guild_id: u64,
+        make_id: Option<&str>,
+        enabled: bool,
+    ) -> Result<u64, StoreError> {
+        let result = sqlx::query(
+            "UPDATE watches SET enabled = ? WHERE guild_id = ? AND (? IS NULL OR make_id = ?)",
+        )
+        .bind(enabled)
+        .bind(snowflake(guild_id))
+        .bind(make_id)
+        .bind(make_id)
+        .execute(&self.pool)
+        .await
+        .map_err(|err| StoreError::new("updating watches", err))?;
+        Ok(result.rows_affected())
+    }
+
+    /// Deletes every watch of one make, or of every make, in a server. Returns
+    /// how many watches that are.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database cannot be written.
+    pub async fn delete_watches(
+        &self,
+        guild_id: u64,
+        make_id: Option<&str>,
+    ) -> Result<u64, StoreError> {
+        let result =
+            sqlx::query("DELETE FROM watches WHERE guild_id = ? AND (? IS NULL OR make_id = ?)")
+                .bind(snowflake(guild_id))
+                .bind(make_id)
+                .bind(make_id)
+                .execute(&self.pool)
+                .await
+                .map_err(|err| StoreError::new("deleting watches", err))?;
+        Ok(result.rows_affected())
+    }
+
+    /// Sets limits on every watch of one make, or of every make, in a server.
+    /// A limit left out keeps each watch's own value; with `clear`, every
+    /// limit is removed from the watches first. Returns how many watches that
+    /// are.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database cannot be written.
+    pub async fn limit_watches(
+        &self,
+        guild_id: u64,
+        make_id: Option<&str>,
+        clear: bool,
+        filters: &Filters,
+    ) -> Result<u64, StoreError> {
+        let mut touched = 0;
+        if clear {
+            let result = sqlx::query(
+                "UPDATE watches SET min_year = NULL, max_year = NULL, max_price_jpy = NULL, max_mileage_km = NULL \
+                 WHERE guild_id = ? AND (? IS NULL OR make_id = ?)",
+            )
+            .bind(snowflake(guild_id))
+            .bind(make_id)
+            .bind(make_id)
+            .execute(&self.pool)
+            .await
+            .map_err(|err| StoreError::new("limiting watches", err))?;
+            touched = result.rows_affected();
+        }
+        let result = sqlx::query(
+            "UPDATE watches SET min_year = COALESCE(?, min_year), max_year = COALESCE(?, max_year), \
+             max_price_jpy = COALESCE(?, max_price_jpy), max_mileage_km = COALESCE(?, max_mileage_km) \
+             WHERE guild_id = ? AND (? IS NULL OR make_id = ?)",
+        )
+        .bind(filters.min_year.map(i64::from))
+        .bind(filters.max_year.map(i64::from))
+        .bind(filters.max_price_jpy.map(|price| price as i64))
+        .bind(filters.max_mileage_km.map(i64::from))
+        .bind(snowflake(guild_id))
+        .bind(make_id)
+        .bind(make_id)
+        .execute(&self.pool)
+        .await
+        .map_err(|err| StoreError::new("limiting watches", err))?;
+        Ok(result.rows_affected().max(touched))
     }
 
     /// Notes that the given watches matched a listing at `at`.
@@ -1023,5 +1131,103 @@ mod tests {
             store.create_watch(&draft(big, make, model)).await.unwrap();
         }
         assert_eq!(store.servers().await.unwrap(), [5, big]);
+    }
+
+    #[tokio::test]
+    async fn watches_of_one_make_or_of_every_make_change_together() {
+        let store = store().await;
+        for (guild, make, model) in [
+            (7, "toyota", "supra"),
+            (7, "toyota", "celica"),
+            (7, "nissan", "skyline_gt_r"),
+            (8, "toyota", "supra"),
+        ] {
+            store
+                .create_watch(&draft(guild, make, model))
+                .await
+                .unwrap();
+        }
+        let paused = |watches: Vec<Watch>| watches.iter().filter(|watch| !watch.enabled).count();
+
+        // One make, then every make; another server is never touched.
+        assert_eq!(
+            store
+                .set_watches_enabled(7, Some("toyota"), false)
+                .await
+                .unwrap(),
+            2
+        );
+        assert_eq!(paused(store.watches_for_guild(7).await.unwrap()), 2);
+        assert_eq!(store.set_watches_enabled(7, None, false).await.unwrap(), 3);
+        assert_eq!(paused(store.watches_for_guild(7).await.unwrap()), 3);
+        assert!(
+            store
+                .watches_for_guild(8)
+                .await
+                .unwrap()
+                .iter()
+                .all(|watch| watch.enabled)
+        );
+        assert_eq!(
+            store
+                .set_watches_enabled(7, Some("mazda"), false)
+                .await
+                .unwrap(),
+            0,
+            "nothing matches a make the server does not watch"
+        );
+
+        // A limit given is set; the ones left out keep each watch's own value.
+        let mileage = Filters {
+            max_mileage_km: Some(90_000),
+            ..Filters::default()
+        };
+        store.set_watch_filters(1, 7, &mileage).await.unwrap();
+        let years = Filters {
+            min_year: Some(1990),
+            max_year: Some(2000),
+            ..Filters::default()
+        };
+        assert_eq!(
+            store
+                .limit_watches(7, Some("toyota"), false, &years)
+                .await
+                .unwrap(),
+            2
+        );
+        let supra = store.watch(1).await.unwrap().unwrap();
+        assert_eq!(
+            (
+                supra.filters.min_year,
+                supra.filters.max_year,
+                supra.filters.max_mileage_km
+            ),
+            (Some(1990), Some(2000), Some(90_000))
+        );
+        assert_eq!(
+            store.watch(3).await.unwrap().unwrap().filters,
+            Filters::default(),
+            "another make is left alone"
+        );
+
+        // Clearing takes every limit off.
+        assert_eq!(
+            store
+                .limit_watches(7, None, true, &Filters::default())
+                .await
+                .unwrap(),
+            3
+        );
+        assert_eq!(
+            store.watch(1).await.unwrap().unwrap().filters,
+            Filters::default()
+        );
+
+        // Deleting works on the same scopes.
+        assert_eq!(store.delete_watches(7, Some("toyota")).await.unwrap(), 2);
+        assert_eq!(store.watches_for_guild(7).await.unwrap().len(), 1);
+        assert_eq!(store.delete_watches(7, None).await.unwrap(), 1);
+        assert!(store.watches_for_guild(7).await.unwrap().is_empty());
+        assert_eq!(store.watches_for_guild(8).await.unwrap().len(), 1);
     }
 }

@@ -4,6 +4,7 @@
 //! own code (the store, the catalogue, the scanner), and phrase the result.
 //! Everything that needs testing lives outside this file.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use poise::serenity_prelude as serenity;
@@ -13,10 +14,14 @@ use super::{App, Context, Refusal};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-/// How many watches one page of `/watch list` shows.
-const WATCHES_PER_PAGE: usize = 8;
-/// Custom IDs of the list's paging buttons.
-const LIST_PREFIX: &str = "list:";
+/// The most text one section of the watch overview holds, under Discord's
+/// limit for one embed field.
+const SECTION_BUDGET: usize = 1_000;
+/// The most text one embed of the overview holds in total, under Discord's
+/// limit of 6,000 characters with room for the title.
+const EMBED_BUDGET: usize = 5_000;
+/// The most embeds Discord shows in one message.
+const EMBEDS_PER_MESSAGE: usize = 10;
 
 pub fn commands() -> Vec<poise::Command<std::sync::Arc<App>, BoxError>> {
     vec![
@@ -36,11 +41,15 @@ pub fn commands() -> Vec<poise::Command<std::sync::Arc<App>, BoxError>> {
             subcommands: vec![
                 watch_add(),
                 watch_list(),
-                watch_remove(),
-                watch_pause(),
-                watch_resume(),
-                watch_limit(),
                 watch_show(),
+                watch_remove(),
+                watch_remove_all(),
+                watch_pause(),
+                watch_pause_all(),
+                watch_resume(),
+                watch_resume_all(),
+                watch_limit(),
+                watch_limit_all(),
             ],
             ..watch()
         },
@@ -62,7 +71,8 @@ pub async fn help(ctx: Context<'_>) -> Result<(), BoxError> {
          1. An admin runs `/config channel`, `/config role` and `/config message` once.\n\
          2. Anyone runs `/watch add` and picks a make and a model from the dropdowns.\n\
          3. The first check only notes what is listed; alerts start for cars listed after that.\n\n\
-         `/watch list`, `/watch limit`, `/watch pause`, `/watch remove` manage watches. \
+         `/watch list` shows every watch. `/watch limit`, `/watch pause` and `/watch remove` change one watch; \
+         the same names ending in `-all` change every watch of a make, or every watch, at once. \
          `/test-alert` sends a sample alert. `/status` shows how the last checks went.",
     );
     if sources.is_empty() {
@@ -272,8 +282,10 @@ pub async fn config_sync(ctx: Context<'_>) -> Result<(), BoxError> {
 /// Manage the cars this server is warned about.
 #[poise::command(slash_command, guild_only)]
 pub async fn watch(ctx: Context<'_>) -> Result<(), BoxError> {
-    ctx.say("Watches: `add`, `list`, `remove`, `pause`, `resume`, `limit`, `show`.")
-        .await?;
+    ctx.say(
+        "Watches: `add`, `list`, `show`, `remove`, `remove-all`, `pause`, `pause-all`, `resume`, `resume-all`, `limit`, `limit-all`.",
+    )
+    .await?;
     Ok(())
 }
 
@@ -292,98 +304,224 @@ pub async fn watch_add(ctx: Context<'_>) -> Result<(), BoxError> {
     Ok(())
 }
 
-/// One page of the watch list.
-#[derive(Debug, Clone)]
-pub struct WatchListPage {
-    pub content: String,
-    pub rows: Vec<serenity::CreateActionRow>,
+/// The watches of a server as one overview, grouped by make, before Discord's
+/// formatting is applied.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Overview {
+    /// `67 watches, 5 paused`, or `3 watches, all active`.
+    pub headline: String,
+    /// One block per make, makes in alphabetical order.
+    pub makes: Vec<MakeBlock>,
 }
 
-/// Lists this server's watches.
+/// The watches of one make in the overview.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MakeBlock {
+    /// `Nissan · 14 active, 1 paused`.
+    pub title: String,
+    /// One line per watch, such as `#6 Skyline GT-R (built 1990–2000)`.
+    pub lines: Vec<String>,
+}
+
+/// Lists this server's watches grouped by make, on one screen.
 #[poise::command(slash_command, ephemeral, rename = "list")]
 pub async fn watch_list(
     ctx: Context<'_>,
-    #[description = "Page to show, counting from 1"] page: Option<usize>,
+    #[description = "Only watches of this make; leave out for every watch"]
+    #[autocomplete = "make_choices"]
+    make: Option<String>,
 ) -> Result<(), BoxError> {
-    let watches = ctx.data().store.watches_for_guild(guild(ctx)?).await?;
-    let page = watch_list_page(&watches, page.unwrap_or(1).saturating_sub(1));
-    ctx.send(
-        poise::CreateReply::default()
-            .content(page.content)
-            .components(page.rows),
-    )
-    .await?;
+    let data = ctx.data();
+    let watches = data.store.watches_for_guild(guild(ctx)?).await?;
+    let watches: Vec<crate::store::Watch> = match make.as_deref() {
+        Some(text) => {
+            let found = data
+                .catalog
+                .find(text)
+                .ok_or_else(|| Refusal(format!("`{text}` is not a make the bot knows.")))?;
+            watches
+                .into_iter()
+                .filter(|watch| watch.make_id == found.id)
+                .collect()
+        }
+        None => watches,
+    };
+    if watches.is_empty() {
+        ctx.say(match make {
+            Some(name) => format!("There are no {name} watches. Start one with `/watch add`."),
+            None => "No watches yet. Start one with `/watch add`.".to_string(),
+        })
+        .await?;
+        return Ok(());
+    }
+    let embeds = overview_embeds(&overview(&watches));
+    let reply = embeds
+        .into_iter()
+        .fold(poise::CreateReply::default(), |reply, embed| {
+            reply.embed(embed)
+        });
+    ctx.send(reply).await?;
     Ok(())
 }
 
-/// Builds one page of the watch list.
+/// Groups watches by make for the overview.
 #[must_use]
-pub fn watch_list_page(watches: &[crate::store::Watch], page: usize) -> WatchListPage {
-    let pages = watches.len().div_ceil(WATCHES_PER_PAGE).max(1);
-    let page = page.min(pages - 1);
-    if watches.is_empty() {
-        return WatchListPage {
-            content: "No watches yet. Start one with `/watch add`.".to_string(),
-            rows: Vec::new(),
-        };
-    }
-    let mut text = format!("**Watches (page {} of {})**\n", page + 1, pages);
-    for watch in watches
-        .iter()
-        .skip(page * WATCHES_PER_PAGE)
-        .take(WATCHES_PER_PAGE)
-    {
-        let _ = writeln!(
-            text,
-            "`#{}` **{}**{}{}{} — {} match{}",
-            watch.id,
-            watch.label(),
-            if watch.enabled { "" } else { " (paused)" },
-            limits(&watch.filters),
-            status_tail(watch),
-            watch.match_count,
-            if watch.match_count == 1 { "" } else { "es" }
-        );
-    }
-    let _ = write!(text, "\nUse `/watch show` for one watch's details.");
-    let mut buttons = Vec::new();
-    if page > 0 {
-        buttons.push(button(
-            format!("{LIST_PREFIX}{}", page - 1),
-            '◀',
-            "Previous page",
-        ));
-    }
-    if page + 1 < pages {
-        buttons.push(button(
-            format!("{LIST_PREFIX}{}", page + 1),
-            '▶',
-            "Next page",
-        ));
-    }
-    let rows = if buttons.is_empty() {
-        Vec::new()
+pub fn overview(watches: &[crate::store::Watch]) -> Overview {
+    let paused = watches.iter().filter(|watch| !watch.enabled).count();
+    let mut headline = format!(
+        "{} {}",
+        watches.len(),
+        if watches.len() == 1 {
+            "watch"
+        } else {
+            "watches"
+        }
+    );
+    if paused == 0 {
+        headline.push_str(", all active");
     } else {
-        vec![serenity::CreateActionRow::Buttons(buttons)]
-    };
-    WatchListPage {
-        content: text,
-        rows,
+        let _ = write!(headline, ", {paused} paused");
+    }
+    let mut by_make: BTreeMap<&str, Vec<&crate::store::Watch>> = BTreeMap::new();
+    for watch in watches {
+        by_make.entry(&watch.make_name).or_default().push(watch);
+    }
+    let makes = by_make
+        .into_iter()
+        .map(|(name, watches)| {
+            let paused = watches.iter().filter(|watch| !watch.enabled).count();
+            let title = if paused == 0 {
+                format!("{name} · {}", watches.len())
+            } else {
+                format!(
+                    "{name} · {} active, {paused} paused",
+                    watches.len() - paused
+                )
+            };
+            MakeBlock {
+                title,
+                lines: watches
+                    .iter()
+                    .map(|watch| format!("#{} {}{}", watch.id, watch.model_label(), notes(watch)))
+                    .collect(),
+            }
+        })
+        .collect();
+    Overview { headline, makes }
+}
+
+/// The overview as embeds that fit in one message.
+#[must_use]
+fn overview_embeds(overview: &Overview) -> Vec<serenity::CreateEmbed> {
+    // Discord caps one embed field at 1,024 characters, so a make with many
+    // watches is split into parts.
+    let mut sections: Vec<(String, String)> = Vec::new();
+    for make in &overview.makes {
+        let mut lines = String::new();
+        let mut part = 0;
+        for line in &make.lines {
+            if !lines.is_empty() && lines.len() + line.len() + 1 > SECTION_BUDGET {
+                sections.push((section_title(make, part), std::mem::take(&mut lines)));
+                part += 1;
+            }
+            if !lines.is_empty() {
+                lines.push('\n');
+            }
+            lines.push_str(line);
+        }
+        sections.push((section_title(make, part), lines));
+    }
+
+    // Discord caps one embed at 25 fields and 6,000 characters, and one
+    // message at 10 embeds. Whatever does not fit is counted at the end.
+    let total = sections.len();
+    let mut embeds: Vec<Vec<(String, String)>> = Vec::new();
+    let mut group: Vec<(String, String)> = Vec::new();
+    let mut characters = 0;
+    for section in sections {
+        let size = section.0.len() + section.1.len();
+        if !group.is_empty() && (group.len() == 25 || characters + size > EMBED_BUDGET) {
+            embeds.push(std::mem::take(&mut group));
+            characters = 0;
+        }
+        characters += size;
+        group.push(section);
+    }
+    if !group.is_empty() {
+        embeds.push(group);
+    }
+    if embeds.len() > EMBEDS_PER_MESSAGE {
+        embeds.truncate(EMBEDS_PER_MESSAGE);
+        let mut shown: usize = embeds.iter().map(Vec::len).sum();
+        let last = embeds.last_mut().expect("at least one embed");
+        if last.len() == 25 {
+            last.pop();
+            shown -= 1;
+        }
+        last.push((
+            "Not shown".to_string(),
+            format!(
+                "{} more sections. Use `/watch list` with a make to narrow it down.",
+                total - shown
+            ),
+        ));
+    }
+
+    let hint = "Use `/watch show` with a watch's number for details. `/watch limit-all`, `/watch pause-all` and `/watch remove-all` change every watch of a make at once.";
+    let mut out = Vec::with_capacity(embeds.len());
+    for (index, group) in embeds.into_iter().enumerate() {
+        let mut embed = serenity::CreateEmbed::new();
+        embed = if index == 0 {
+            embed
+                .title("Watches")
+                .description(format!("{}.\n{hint}", overview.headline))
+        } else {
+            embed.title("Watches (continued)")
+        };
+        for (name, value) in group {
+            embed = embed.field(name, value, false);
+        }
+        out.push(embed);
+    }
+    out
+}
+
+/// The name of one part of a make in the overview; the first part carries the
+/// make's own title.
+fn section_title(make: &MakeBlock, part: usize) -> String {
+    if part == 0 {
+        make.title.clone()
+    } else {
+        format!("{} ({part})", make.title)
     }
 }
 
-fn status_tail(watch: &crate::store::Watch) -> String {
-    match (watch.last_match_at, watch.match_count) {
-        (Some(at), count) if count > 0 => format!(
-            " (last {} <t:{}:R>)",
-            crate::alert::format_date(at.into(), false),
-            at.timestamp()
-        ),
-        _ => String::new(),
+/// What sets a watch apart, in parentheses, or nothing: `(paused)`,
+/// `(built 1990–2000)`, `(paused, up to ¥3,000,000)`.
+fn notes(watch: &crate::store::Watch) -> String {
+    let mut parts = Vec::new();
+    if !watch.enabled {
+        parts.push("paused".to_string());
     }
+    parts.extend(limit_parts(&watch.filters));
+    parenthesised(&parts)
 }
 
+/// A watch's limits in parentheses, or nothing.
 fn limits(filters: &crate::store::Filters) -> String {
+    parenthesised(&limit_parts(filters))
+}
+
+fn parenthesised(parts: &[String]) -> String {
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", parts.join(", "))
+    }
+}
+
+/// A watch's limits in words: `built 1990–2000`, `up to ¥3,000,000`.
+fn limit_parts(filters: &crate::store::Filters) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     let years = (filters.min_year, filters.max_year);
     match years {
@@ -402,18 +540,7 @@ fn limits(filters: &crate::store::Filters) -> String {
             crate::domain::group_thousands(u64::from(km))
         ));
     }
-    if parts.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", parts.join(", "))
-    }
-}
-
-fn button(custom_id: String, emoji: char, label: &str) -> serenity::CreateButton {
-    serenity::CreateButton::new(custom_id)
-        .emoji(emoji)
-        .label(label)
-        .style(serenity::model::application::ButtonStyle::Secondary)
+    parts
 }
 
 /// Suggests this server's watches while typing an ID.
@@ -568,6 +695,280 @@ pub async fn watch_limit(
     })
     .await?;
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Many watches at once
+
+/// The watches a bulk command acts on: those of one make, or every watch of
+/// the server, with the words that name them.
+struct Scope {
+    watches: Vec<crate::store::Watch>,
+    /// The make's identifier, or `None` for every make.
+    make_id: Option<String>,
+    /// `watch`, or `Nissan watch`.
+    one: String,
+    /// `watches`, or `Nissan watches`.
+    many: String,
+}
+
+impl Scope {
+    /// `1 watch`, `2 Nissan watches`.
+    fn counted(&self) -> String {
+        if self.watches.len() == 1 {
+            format!("1 {}", self.one)
+        } else {
+            format!("{} {}", self.watches.len(), self.many)
+        }
+    }
+}
+
+/// Reads which watches a bulk command acts on.
+async fn scope(ctx: Context<'_>, make: Option<&str>) -> Result<Scope, BoxError> {
+    let data = ctx.data();
+    let watches = data.store.watches_for_guild(guild(ctx)?).await?;
+    match make {
+        Some(text) => {
+            let found = data
+                .catalog
+                .find(text)
+                .ok_or_else(|| Refusal(format!("`{text}` is not a make the bot knows.")))?;
+            Ok(Scope {
+                watches: watches
+                    .into_iter()
+                    .filter(|watch| watch.make_id == found.id)
+                    .collect(),
+                make_id: Some(found.id.clone()),
+                one: format!("{} watch", found.name),
+                many: format!("{} watches", found.name),
+            })
+        }
+        None => Ok(Scope {
+            watches,
+            make_id: None,
+            one: "watch".to_string(),
+            many: "watches".to_string(),
+        }),
+    }
+}
+
+/// Suggests the makes this server has watches for.
+async fn make_choices(ctx: Context<'_>, partial: &str) -> serenity::CreateAutocompleteResponse {
+    let watches = match ctx.guild_id() {
+        Some(guild) => ctx
+            .data()
+            .store
+            .watches_for_guild(guild.get())
+            .await
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let needle = partial.trim().to_lowercase();
+    let mut names: Vec<String> = watches
+        .iter()
+        .map(|watch| watch.make_name.clone())
+        .filter(|name| needle.is_empty() || name.to_lowercase().contains(&needle))
+        .collect();
+    names.sort();
+    names.dedup();
+    let choices = names
+        .into_iter()
+        .take(25)
+        .map(|name| serenity::AutocompleteChoice::new(name.clone(), name))
+        .collect();
+    serenity::CreateAutocompleteResponse::new().set_choices(choices)
+}
+
+/// Pauses every watch of one make, or every watch, at once.
+#[poise::command(slash_command, ephemeral, rename = "pause-all")]
+pub async fn watch_pause_all(
+    ctx: Context<'_>,
+    #[description = "Only watches of this make; leave out for every watch"]
+    #[autocomplete = "make_choices"]
+    make: Option<String>,
+) -> Result<(), BoxError> {
+    set_many(ctx, make.as_deref(), false).await
+}
+
+/// Resumes every paused watch of one make, or of every make, at once.
+#[poise::command(slash_command, ephemeral, rename = "resume-all")]
+pub async fn watch_resume_all(
+    ctx: Context<'_>,
+    #[description = "Only watches of this make; leave out for every watch"]
+    #[autocomplete = "make_choices"]
+    make: Option<String>,
+) -> Result<(), BoxError> {
+    set_many(ctx, make.as_deref(), true).await
+}
+
+async fn set_many(ctx: Context<'_>, make: Option<&str>, enabled: bool) -> Result<(), BoxError> {
+    let scope = scope(ctx, make).await?;
+    let (done, was, were, verb) = if enabled {
+        (
+            "Resumed",
+            "was already active",
+            "were already active",
+            "resume",
+        )
+    } else {
+        (
+            "Paused",
+            "was already paused",
+            "were already paused",
+            "pause",
+        )
+    };
+    if scope.watches.is_empty() {
+        return Err(Refusal(format!("There are no {} to {verb}.", scope.many)).into());
+    }
+    let untouched = scope
+        .watches
+        .iter()
+        .filter(|watch| watch.enabled == enabled)
+        .count();
+    ctx.data()
+        .store
+        .set_watches_enabled(scope.watches[0].guild_id, scope.make_id.as_deref(), enabled)
+        .await?;
+    let mut text = format!("{done} {}", scope.counted());
+    if untouched > 0 {
+        let _ = write!(
+            text,
+            " ({untouched} {})",
+            if untouched == 1 { was } else { were }
+        );
+    }
+    text.push('.');
+    ctx.say(text).await?;
+    Ok(())
+}
+
+/// Sets limits on many watches at once. A limit left out keeps each watch's own.
+#[poise::command(slash_command, ephemeral, rename = "limit-all")]
+pub async fn watch_limit_all(
+    ctx: Context<'_>,
+    #[description = "Only watches of this make; leave out for every watch"]
+    #[autocomplete = "make_choices"]
+    make: Option<String>,
+    #[description = "Take every limit off these watches first"] remove_limits: Option<bool>,
+    #[description = "Highest price in yen, e.g. 3000000"] max_price: Option<u64>,
+    #[description = "Earliest model year"] min_year: Option<i16>,
+    #[description = "Latest model year"] max_year: Option<i16>,
+    #[description = "Highest mileage in kilometres"] max_mileage: Option<u32>,
+) -> Result<(), BoxError> {
+    let scope = scope(ctx, make.as_deref()).await?;
+    if scope.watches.is_empty() {
+        return Err(Refusal(format!("There are no {} to limit.", scope.many)).into());
+    }
+    let filters = crate::store::Filters {
+        min_year,
+        max_year,
+        max_price_jpy: max_price,
+        max_mileage_km: max_mileage,
+    };
+    let remove = remove_limits.unwrap_or(false);
+    if !remove && filters == crate::store::Filters::default() {
+        return Err(Refusal(
+            "Give at least one limit, or choose remove_limits to take every limit off.".into(),
+        )
+        .into());
+    }
+    if matches!((min_year, max_year), (Some(min), Some(max)) if min > max) {
+        return Err(Refusal("The earliest year must not be after the latest year.".into()).into());
+    }
+    ctx.data()
+        .store
+        .limit_watches(
+            scope.watches[0].guild_id,
+            scope.make_id.as_deref(),
+            remove,
+            &filters,
+        )
+        .await?;
+    let limits = limits(&filters);
+    let text = match (remove, limits.is_empty()) {
+        (false, _) => format!(
+            "Set the limits{limits} on {}. Limits left out are unchanged.",
+            scope.counted()
+        ),
+        (true, false) => format!(
+            "Took every limit off {} and set the limits{limits}.",
+            scope.counted()
+        ),
+        (true, true) => format!("Took every limit off {}.", scope.counted()),
+    };
+    ctx.say(text).await?;
+    Ok(())
+}
+
+/// Deletes every watch of one make, or every watch, after asking you to confirm.
+#[poise::command(slash_command, ephemeral, rename = "remove-all")]
+pub async fn watch_remove_all(
+    ctx: Context<'_>,
+    #[description = "Only watches of this make; leave out for every watch"]
+    #[autocomplete = "make_choices"]
+    make: Option<String>,
+) -> Result<(), BoxError> {
+    let scope = scope(ctx, make.as_deref()).await?;
+    if scope.watches.is_empty() {
+        return Err(Refusal(format!("There are no {} to remove.", scope.many)).into());
+    }
+    let count = scope.watches.len();
+    ctx.send(
+        poise::CreateReply::default()
+            .content(format!(
+                "Delete {}? This cannot be undone.",
+                scope.counted()
+            ))
+            .components(removal_buttons(scope.make_id.as_deref(), count)),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Custom ID of the buttons that confirm deleting many watches, followed by
+/// the make's identifier or by `*` for every make.
+const REMOVE_ALL: &str = "remove-all:";
+/// Custom ID of the button that cancels deleting many watches.
+const REMOVE_CANCEL: &str = "remove-all-cancel";
+
+/// What the pressed button about deleting many watches asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Removal {
+    /// Nothing should be deleted.
+    Cancel,
+    /// Delete every watch of the make with this identifier.
+    Make(String),
+    /// Delete every watch of the server.
+    EveryMake,
+}
+
+/// Reads the button about deleting many watches that was pressed, if it was
+/// one of them.
+pub(super) fn removal(custom_id: &str) -> Option<Removal> {
+    if custom_id == REMOVE_CANCEL {
+        return Some(Removal::Cancel);
+    }
+    let scope = custom_id.strip_prefix(REMOVE_ALL)?;
+    Some(if scope == "*" {
+        Removal::EveryMake
+    } else {
+        Removal::Make(scope.to_string())
+    })
+}
+
+/// The buttons that ask whether many watches should be deleted.
+fn removal_buttons(make_id: Option<&str>, count: usize) -> Vec<serenity::CreateActionRow> {
+    let confirm = serenity::CreateButton::new(format!("{REMOVE_ALL}{}", make_id.unwrap_or("*")))
+        .label(format!(
+            "Delete {count} watch{}",
+            if count == 1 { "" } else { "es" }
+        ))
+        .style(serenity::model::application::ButtonStyle::Danger);
+    let cancel = serenity::CreateButton::new(REMOVE_CANCEL)
+        .label("Cancel")
+        .style(serenity::model::application::ButtonStyle::Secondary);
+    vec![serenity::CreateActionRow::Buttons(vec![confirm, cancel])]
 }
 
 /// Shows one watch in detail.
@@ -796,11 +1197,6 @@ pub(super) fn wizard_view(step: &Step, app: &App) -> Result<View, String> {
     wizard::show(step, &app.catalog, &app.sources()).map_err(|problem| problem.to_string())
 }
 
-/// The list's page buttons carry the page number in their ID.
-pub(super) fn list_page(custom_id: &str) -> Option<usize> {
-    custom_id.strip_prefix(LIST_PREFIX)?.parse().ok()
-}
-
 /// The flow's buttons start with the wizard's prefix.
 pub(super) fn is_wizard(custom_id: &str) -> bool {
     custom_id.starts_with(PREFIX)
@@ -878,5 +1274,165 @@ mod tests {
             6,
             "help, config, watch, test-alert, status and scan"
         );
+    }
+
+    fn watch(
+        id: i64,
+        make: &str,
+        model: &str,
+        enabled: bool,
+        filters: crate::store::Filters,
+    ) -> crate::store::Watch {
+        crate::store::Watch {
+            id,
+            guild_id: 1,
+            make_id: make.to_lowercase(),
+            make_name: make.to_string(),
+            model_id: model.to_lowercase().replace(' ', "-"),
+            model_name: model.to_string(),
+            role_id: None,
+            message: None,
+            filters,
+            enabled,
+            created_by: 1,
+            created_at: chrono::Utc::now(),
+            last_match_at: None,
+            match_count: 0,
+        }
+    }
+
+    #[test]
+    fn the_overview_groups_watches_by_make_and_marks_what_sets_them_apart() {
+        let from_1993 = crate::store::Filters {
+            min_year: Some(1993),
+            ..crate::store::Filters::default()
+        };
+        let until_2000 = crate::store::Filters {
+            max_year: Some(2000),
+            ..crate::store::Filters::default()
+        };
+        let mut every_model = watch(4, "Toyota", "all models", true, until_2000);
+        every_model.model_id = ANY_MODEL.to_string();
+        let watches = vec![
+            watch(
+                2,
+                "Nissan",
+                "Silvia",
+                true,
+                crate::store::Filters::default(),
+            ),
+            watch(1, "Toyota", "Supra", true, from_1993),
+            watch(
+                3,
+                "Toyota",
+                "Altezza",
+                false,
+                crate::store::Filters::default(),
+            ),
+            every_model,
+        ];
+
+        assert_eq!(
+            overview(&watches),
+            Overview {
+                headline: "4 watches, 1 paused".to_string(),
+                makes: vec![
+                    MakeBlock {
+                        title: "Nissan · 1".to_string(),
+                        lines: vec!["#2 Silvia".to_string()],
+                    },
+                    MakeBlock {
+                        title: "Toyota · 2 active, 1 paused".to_string(),
+                        lines: vec![
+                            "#1 Supra (built 1993 or later)".to_string(),
+                            "#3 Altezza (paused)".to_string(),
+                            "#4 All models (built 2000 or earlier)".to_string(),
+                        ],
+                    },
+                ],
+            }
+        );
+
+        let only = vec![watch(
+            9,
+            "Mazda",
+            "Roadster",
+            true,
+            crate::store::Filters::default(),
+        )];
+        assert_eq!(overview(&only).headline, "1 watch, all active");
+    }
+
+    #[test]
+    fn the_overview_stays_inside_what_discord_shows_in_one_message() {
+        let watches: Vec<crate::store::Watch> = (1..=1_800)
+            .map(|id| {
+                watch(
+                    id,
+                    &format!("Make {}", id % 12),
+                    &format!("Model with a fairly long name {id}"),
+                    true,
+                    crate::store::Filters::default(),
+                )
+            })
+            .collect();
+        let embeds = serde_json::to_value(overview_embeds(&overview(&watches))).expect("embeds");
+        let embeds = embeds.as_array().expect("a list of embeds");
+
+        assert!(embeds.len() <= 10, "{} embeds", embeds.len());
+        let mut lines_shown = 0;
+        for embed in embeds {
+            let fields = embed["fields"].as_array().expect("fields");
+            assert!(fields.len() <= 25, "{} fields", fields.len());
+            let mut characters = embed["title"].as_str().map_or(0, str::len)
+                + embed["description"].as_str().map_or(0, str::len);
+            for field in fields {
+                let name = field["name"].as_str().unwrap_or_default();
+                let value = field["value"].as_str().unwrap_or_default();
+                assert!(value.chars().count() <= 1_024, "{name}");
+                characters += name.len() + value.len();
+                if name != "Not shown" {
+                    lines_shown += value.lines().count();
+                }
+            }
+            assert!(characters <= 6_000, "{characters} characters in one embed");
+        }
+        assert!(
+            lines_shown < watches.len(),
+            "what does not fit is left out and counted"
+        );
+        assert_eq!(embeds[0]["title"], "Watches");
+        assert!(
+            embeds[0]["description"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("1800 watches, all active.")
+        );
+        let last = embeds.last().expect("embeds")["fields"]
+            .as_array()
+            .expect("fields");
+        assert_eq!(last.last().expect("a field")["name"], "Not shown");
+
+        let one =
+            serde_json::to_value(overview_embeds(&overview(&watches[..1]))).expect("one embed");
+        let one = one.as_array().expect("a list");
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0]["fields"][0]["name"], "Make 1 · 1");
+        assert_eq!(
+            one[0]["fields"][0]["value"],
+            "#1 Model with a fairly long name 1"
+        );
+    }
+
+    #[test]
+    fn the_buttons_about_deleting_many_watches_are_told_apart() {
+        assert_eq!(
+            removal("remove-all:nissan"),
+            Some(Removal::Make("nissan".to_string()))
+        );
+        assert_eq!(removal("remove-all:*"), Some(Removal::EveryMake));
+        assert_eq!(removal("remove-all-cancel"), Some(Removal::Cancel));
+        assert_eq!(removal("watch:create:toyota:supra"), None);
+        assert_eq!(removal("remove"), None);
     }
 }

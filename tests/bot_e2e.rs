@@ -456,10 +456,10 @@ async fn watches_are_listed_limited_paused_and_removed() {
     interaction_response(&fake, 4).await;
 
     let list = run_command(&fake, 5, "watch", subcommand("list", json!([]))).await;
-    let text = content(&list);
-    assert!(
-        text.contains("`#1` **Toyota Altezza**") && text.contains("0 matches"),
-        "{text}"
+    assert_eq!(
+        list["data"]["embeds"][0]["fields"][0]["value"], "#1 Altezza",
+        "{}",
+        list
     );
 
     let limit = run_command(
@@ -635,7 +635,7 @@ async fn help_and_status_answer() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_list_pages_through_watches() {
+async fn the_list_shows_every_watch_grouped_by_make() {
     let (fake, store) = online_bot().await;
     store
         .set_guild_setting(
@@ -660,16 +660,142 @@ async fn the_list_pages_through_watches() {
             .await
             .unwrap();
     }
-    let first = run_command(&fake, 1, "watch", subcommand("list", json!([]))).await;
-    assert!(
-        content(&first).contains("page 1 of 1"),
-        "{}",
-        content(&first)
+    let all = run_command(&fake, 1, "watch", subcommand("list", json!([]))).await;
+    let fields = all["data"]["embeds"][0]["fields"]
+        .as_array()
+        .expect("fields");
+    let names: Vec<&str> = fields
+        .iter()
+        .map(|field| field["name"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        names,
+        ["mazda · 1", "nissan · 1", "toyota · 1"],
+        "every watch, makes in alphabetical order"
     );
-    assert!(
-        button_ids(&first).is_empty(),
-        "one page needs no paging buttons"
+    assert!(button_ids(&all).is_empty(), "one screen needs no buttons");
+
+    let only = run_command(
+        &fake,
+        2,
+        "watch",
+        subcommand(
+            "list",
+            json!([{ "name": "make", "type": 3, "value": "NISSAN" }]),
+        ),
+    )
+    .await;
+    let fields = only["data"]["embeds"][0]["fields"]
+        .as_array()
+        .expect("fields");
+    assert_eq!(fields.len(), 1, "{}", only);
+    assert_eq!(fields[0]["value"], "#2 model");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn many_watches_change_at_once() {
+    let (fake, store) = online_bot().await;
+    for (make, make_name, model, model_name) in [
+        ("toyota", "Toyota", "supra", "Supra"),
+        ("toyota", "Toyota", "celica", "Celica"),
+        ("nissan", "Nissan", "skyline_gt_r", "Skyline GT-R"),
+    ] {
+        store
+            .create_watch(&jdm_auction_radar::store::NewWatch {
+                guild_id: GUILD_ID,
+                make_id: make.into(),
+                make_name: make_name.into(),
+                model_id: model.into(),
+                model_name: model_name.into(),
+                role_id: None,
+                message: None,
+                filters: Default::default(),
+                created_by: OWNER_ID,
+            })
+            .await
+            .unwrap();
+    }
+    let make = |name: &str| json!([{ "name": "make", "type": 3, "value": name }]);
+
+    // Pausing and resuming take a make, or every watch.
+    let paused = run_command(&fake, 1, "watch", subcommand("pause-all", make("Nissan"))).await;
+    assert_eq!(content(&paused), "Paused 1 Nissan watch.");
+    assert!(!store.watch(3).await.unwrap().unwrap().enabled);
+    assert!(store.watch(1).await.unwrap().unwrap().enabled);
+
+    let resumed = run_command(&fake, 2, "watch", subcommand("resume-all", json!([]))).await;
+    assert_eq!(
+        content(&resumed),
+        "Resumed 3 watches (2 were already active)."
     );
+    assert!(store.watch(3).await.unwrap().unwrap().enabled);
+
+    // Limits are set on the watches of a make; other makes are left alone.
+    let limited = run_command(
+        &fake,
+        3,
+        "watch",
+        subcommand(
+            "limit-all",
+            json!([
+                { "name": "make", "type": 3, "value": "Toyota" },
+                { "name": "min_year", "type": 4, "value": 1990 },
+                { "name": "max_year", "type": 4, "value": 2000 }
+            ]),
+        ),
+    )
+    .await;
+    assert_eq!(
+        content(&limited),
+        "Set the limits (built 1990–2000) on 2 Toyota watches. Limits left out are unchanged."
+    );
+    assert_eq!(
+        store.watch(1).await.unwrap().unwrap().filters.min_year,
+        Some(1990)
+    );
+    assert_eq!(
+        store.watch(2).await.unwrap().unwrap().filters.max_year,
+        Some(2000)
+    );
+    assert_eq!(
+        store.watch(3).await.unwrap().unwrap().filters.min_year,
+        None
+    );
+
+    let nothing = run_command(&fake, 4, "watch", subcommand("limit-all", make("Nissan"))).await;
+    assert_eq!(
+        content(&nothing),
+        "Give at least one limit, or choose remove_limits to take every limit off."
+    );
+    let unknown = run_command(&fake, 5, "watch", subcommand("limit-all", make("Mazda"))).await;
+    assert_eq!(content(&unknown), "There are no Mazda watches to limit.");
+
+    // Deleting waits for a confirmation, which can be cancelled.
+    let asked = run_command(&fake, 6, "watch", subcommand("remove-all", make("Toyota"))).await;
+    assert_eq!(
+        content(&asked),
+        "Delete 2 Toyota watches? This cannot be undone."
+    );
+    assert_eq!(
+        button_ids(&asked),
+        ["remove-all:toyota", "remove-all-cancel"]
+    );
+    fake.event("INTERACTION_CREATE", press(7, "remove-all-cancel"))
+        .await;
+    let cancelled = interaction_response(&fake, 7).await;
+    assert_eq!(content(&cancelled), "Nothing was deleted.");
+    assert_eq!(store.watches_for_guild(GUILD_ID).await.unwrap().len(), 3);
+
+    let asked_all = run_command(&fake, 8, "watch", subcommand("remove-all", json!([]))).await;
+    assert_eq!(
+        content(&asked_all),
+        "Delete 3 watches? This cannot be undone."
+    );
+    fake.event("INTERACTION_CREATE", press(9, "remove-all:*"))
+        .await;
+    let deleted = interaction_response(&fake, 9).await;
+    assert_eq!(content(&deleted), "Deleted 3 watches.");
+    assert!(store.watches_for_guild(GUILD_ID).await.unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -284,8 +284,8 @@ async fn on_event(ctx: FrameworkContext<'_>, event: &serenity::FullEvent) -> Res
         } => {
             if commands::is_wizard(&interaction.data.custom_id) {
                 on_wizard(ctx, interaction).await
-            } else if commands::list_page(&interaction.data.custom_id).is_some() {
-                on_list_page(ctx, interaction).await
+            } else if let Some(removal) = commands::removal(&interaction.data.custom_id) {
+                on_removal(ctx, interaction, removal).await
             } else {
                 Ok(())
             }
@@ -451,25 +451,48 @@ async fn create_watch(
     Ok(text)
 }
 
-/// One of the list's paging buttons was pressed.
-async fn on_list_page(
+/// A button about deleting many watches was pressed: either go ahead, or
+/// leave everything as it is.
+async fn on_removal(
     ctx: FrameworkContext<'_>,
     interaction: &ComponentInteraction,
+    removal: commands::Removal,
 ) -> Result<(), BoxError> {
-    let app = ctx.user_data;
-    let page = commands::list_page(&interaction.data.custom_id).unwrap_or(0);
-    let Some(guild) = interaction.guild_id else {
-        return Ok(());
+    let text = if removal == commands::Removal::Cancel {
+        "Nothing was deleted.".to_string()
+    } else if let Some(guild) = interaction.guild_id {
+        // A cancel button never comes here, so its name is never read.
+        let (make, named) = match &removal {
+            commands::Removal::Make(id) => {
+                let name = ctx
+                    .user_data
+                    .catalog
+                    .find(id)
+                    .map_or(id.as_str(), |found| found.name.as_str());
+                (Some(id.as_str()), format!("{name} watches"))
+            }
+            commands::Removal::EveryMake => (None, "watches".to_string()),
+            commands::Removal::Cancel => (None, String::new()),
+        };
+        let deleted = ctx
+            .user_data
+            .store
+            .delete_watches(guild.get(), make)
+            .await?;
+        let named = if deleted == 1 {
+            named.trim_end_matches('s')
+        } else {
+            &named
+        };
+        format!("Deleted {deleted} {named}.")
+    } else {
+        "Watches belong to a server, so they can only be deleted there.".to_string()
     };
-    let watches = app.store.watches_for_guild(guild.get()).await?;
-    let page = commands::watch_list_page(&watches, page);
     interaction
         .create_response(
             ctx.serenity_context,
             serenity::CreateInteractionResponse::UpdateMessage(
-                serenity::CreateInteractionResponseMessage::new()
-                    .content(page.content)
-                    .components(page.rows),
+                serenity::CreateInteractionResponseMessage::new().content(text),
             ),
         )
         .await?;

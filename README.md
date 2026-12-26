@@ -96,11 +96,12 @@ The first check of a new watch is silent: the bot only notes what is for sale ri
 | Command | Who | What it does |
 | --- | --- | --- |
 | `/watch add` | everyone | Start a watch with the make and model dropdowns. |
-| `/watch list` | everyone | Show this server's watches. |
+| `/watch list` | everyone | Show this server's watches grouped by make, on one screen. |
 | `/watch show` | everyone | Show one watch: where it is checked, where its alerts go, how many matches. |
 | `/watch limit` | everyone | Limit a watch to a price, model years or mileage. Limits you leave out are removed. |
 | `/watch pause` / `/watch resume` | everyone | Stop and restart a watch's alerts without deleting it. |
 | `/watch remove` | everyone | Delete a watch. |
+| `/watch limit-all`, `/watch pause-all`, `/watch resume-all`, `/watch remove-all` | everyone | The same for every watch of one make, or for every watch, at once. |
 | `/test-alert` | everyone | Post a sample alert. |
 | `/status` | everyone | Show how the last check of each site went. |
 | `/scan` | administrators | Check every site right now instead of waiting. |

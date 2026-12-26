@@ -93,9 +93,9 @@ jdm-auction-radar watch add --server 123456789012345678 --make Nissan --model "S
 
 These watches can be paused, limited and removed with the `/watch` commands like any other.
 
-### `/watch list [page]`
+### `/watch list [make]`
 
-Lists the server's watches, eight per page, with their limits, whether they are paused, and how many matches each has had.
+Shows every watch on one screen, grouped by make. Each line gives the watch's number, its limits in brackets, and whether it is paused. Add a make to show only that make's watches.
 
 ### `/watch show <id>`
 
@@ -121,6 +121,19 @@ A paused watch is kept but not checked, so it stops alerting until it is resumed
 ### `/watch remove <id>`
 
 Deletes the watch. This cannot be undone, but the listings the bot has already seen stay remembered, so a new watch for the same model does not repeat old alerts.
+
+### Changing many watches at once
+
+Four commands do what the commands above do, for every watch of one make or for every watch at once. Leave `make` out to act on every watch.
+
+| Command | What it does |
+| --- | --- |
+| `/watch limit-all [make] [max price] [earliest year] [latest year] [max mileage] [remove limits]` | Sets limits on those watches. A limit you leave out keeps each watch's own value. `remove limits` takes every limit off them first. |
+| `/watch pause-all [make]` | Pauses those watches. |
+| `/watch resume-all [make]` | Resumes those watches. |
+| `/watch remove-all [make]` | Asks you to confirm, then deletes those watches. |
+
+For example, `/watch limit-all make:Nissan earliest year:1990 latest year:2000` limits every Nissan watch to cars built in 1990 to 2000. `/watch pause-all` with no make pauses everything.
 
 ## Checking on the bot
 
