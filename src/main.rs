@@ -96,8 +96,9 @@ enum CatalogAction {
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,jdm_auction_radar=debug")),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                tracing_subscriber::EnvFilter::new("info,jdm_auction_radar=debug")
+            }),
         )
         .init();
     let cli = Cli::parse();
@@ -112,7 +113,10 @@ async fn main() -> anyhow::Result<()> {
     };
     // Configuration problems are common and expected; print them plainly.
     match result {
-        Err(err) if err.is::<ConfigError>() || err.root_cause().downcast_ref::<ConfigError>().is_some() => {
+        Err(err)
+            if err.is::<ConfigError>()
+                || err.root_cause().downcast_ref::<ConfigError>().is_some() =>
+        {
             bail!("configuration problem: {}", err.root_cause())
         }
         other => other,
@@ -130,7 +134,10 @@ fn init(path: &Path) -> anyhow::Result<()> {
     }
     std::fs::write(path, include_str!("../config.example.toml"))
         .with_context(|| format!("writing {}", path.display()))?;
-    println!("Wrote {}. Edit it, then set the bot token and run the bot again.", path.display());
+    println!(
+        "Wrote {}. Edit it, then set the bot token and run the bot again.",
+        path.display()
+    );
     Ok(())
 }
 
@@ -146,7 +153,10 @@ async fn open_store(config: &Config, base_dir: &Path) -> anyhow::Result<Store> {
 }
 
 async fn run(config_path: &Path) -> anyhow::Result<()> {
-    let base_dir = config_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let base_dir = config_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let config = load_config(config_path)?;
     let token = token(&config, base_dir)?;
     let catalog = Catalog::built_in();
@@ -157,9 +167,16 @@ async fn run(config_path: &Path) -> anyhow::Result<()> {
         .map(ToString::to_string)
         .collect::<Vec<_>>();
     if sources.is_empty() {
-        println!("No site is enabled in {}. The bot will start, but it has nothing to check.", config_path.display());
+        println!(
+            "No site is enabled in {}. The bot will start, but it has nothing to check.",
+            config_path.display()
+        );
     } else {
-        println!("Checking {} every {}.", sources.join(", "), jdm_auction_radar::config::format_duration(config.scanner.poll_interval));
+        println!(
+            "Checking {} every {}.",
+            sources.join(", "),
+            jdm_auction_radar::config::format_duration(config.scanner.poll_interval)
+        );
     }
     let http = jdm_auction_radar::discord::http_client(&token, None);
     jdm_auction_radar::discord::run(http, store, catalog, config).await
@@ -171,7 +188,10 @@ struct Console;
 #[async_trait::async_trait]
 impl Notifier for Console {
     async fn send(&self, alert: &Alert) -> Result<(), SendError> {
-        println!("{}\n  {}\n  {}", alert.text, alert.listing.title, alert.listing.url);
+        println!(
+            "{}\n  {}\n  {}",
+            alert.text, alert.listing.title, alert.listing.url
+        );
         Ok(())
     }
 }
@@ -222,7 +242,15 @@ async fn doctor(config_path: &Path, online: bool) -> anyhow::Result<()> {
         .collect();
     println!(
         "Sites enabled: {}",
-        if enabled.is_empty() { "none".to_string() } else { enabled.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ") }
+        if enabled.is_empty() {
+            "none".to_string()
+        } else {
+            enabled
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
     );
     if enabled.is_empty() {
         println!("  problem: enable at least one site under [sources]");
@@ -258,8 +286,15 @@ async fn doctor(config_path: &Path, online: bool) -> anyhow::Result<()> {
         }
     }
     for kind in enabled {
-        let source = jdm_auction_radar::sources::all().into_iter().find(|s| s.kind() == kind).expect("known source");
-        let agent = config.source(kind.key()).user_agent.clone().unwrap_or_else(|| jdm_auction_radar::sources::default_user_agent(kind).to_string());
+        let source = jdm_auction_radar::sources::all()
+            .into_iter()
+            .find(|s| s.kind() == kind)
+            .expect("known source");
+        let agent = config
+            .source(kind.key())
+            .user_agent
+            .clone()
+            .unwrap_or_else(|| jdm_auction_radar::sources::default_user_agent(kind).to_string());
         let Ok(fetcher) = Fetcher::new(&agent, config.scanner.request_spacing) else {
             println!("{kind}: problem: could not build the HTTP client");
             problems += 1;
@@ -300,22 +335,36 @@ async fn run_probe(config_path: &Path, probe: &Probe) -> anyhow::Result<()> {
         .makes()
         .iter()
         .find(|make| make.name.eq_ignore_ascii_case(probe.make.trim()))
-        .or_else(|| catalog.makes().iter().find(|make| make.id == probe.make.trim().to_lowercase()))
-        .with_context(|| format!("no make called `{}` in the catalogue", probe.make))?;
-    let model: Option<&jdm_auction_radar::catalog::Model> = if probe.model.eq_ignore_ascii_case("all") {
-        None
-    } else {
-        let wanted = probe.model.trim().to_lowercase();
-        Some(
-            make.models
+        .or_else(|| {
+            catalog
+                .makes()
                 .iter()
-                .find(|model| model.name.to_lowercase() == wanted || model.id == wanted)
-                .or_else(|| make.models.iter().find(|model| model.spellings().iter().any(|spelling| *spelling == wanted)))
-                .with_context(|| format!("no {} model called `{}`", make.name, probe.model))?,
-        )
-    };
+                .find(|make| make.id == probe.make.trim().to_lowercase())
+        })
+        .with_context(|| format!("no make called `{}` in the catalogue", probe.make))?;
+    let model: Option<&jdm_auction_radar::catalog::Model> =
+        if probe.model.eq_ignore_ascii_case("all") {
+            None
+        } else {
+            let wanted = probe.model.trim().to_lowercase();
+            Some(
+                make.models
+                    .iter()
+                    .find(|model| model.name.to_lowercase() == wanted || model.id == wanted)
+                    .or_else(|| {
+                        make.models
+                            .iter()
+                            .find(|model| model.spellings().contains(&wanted))
+                    })
+                    .with_context(|| format!("no {} model called `{}`", make.name, probe.model))?,
+            )
+        };
     let models: Vec<&jdm_auction_radar::catalog::Model> = model.into_iter().collect();
-    let models = if models.is_empty() { make.models.iter().collect() } else { models };
+    let models = if models.is_empty() {
+        make.models.iter().collect()
+    } else {
+        models
+    };
     let wanted: Vec<SourceKind> = if probe.source.is_empty() {
         SourceKind::ALL.to_vec()
     } else {
@@ -327,8 +376,14 @@ async fn run_probe(config_path: &Path, probe: &Probe) -> anyhow::Result<()> {
     };
     let mut total = 0usize;
     for kind in wanted {
-        let source = jdm_auction_radar::sources::all().into_iter().find(|s| s.kind() == kind).expect("known source");
-        let fetcher = Fetcher::new(jdm_auction_radar::sources::default_user_agent(kind), Duration::from_secs(4))?;
+        let source = jdm_auction_radar::sources::all()
+            .into_iter()
+            .find(|s| s.kind() == kind)
+            .expect("known source");
+        let fetcher = Fetcher::new(
+            jdm_auction_radar::sources::default_user_agent(kind),
+            Duration::from_secs(4),
+        )?;
         let mut found: Vec<Listing> = Vec::new();
         let mut notes: Vec<String> = Vec::new();
         for model in &models {
@@ -337,7 +392,13 @@ async fn run_probe(config_path: &Path, probe: &Probe) -> anyhow::Result<()> {
                 continue;
             };
             let make_id = make.source_id(kind.key()).unwrap_or_default();
-            let urls = source.page_urls(&Target { make: make_id.to_string(), model: model_id.to_string() }, 1)?;
+            let urls = source.page_urls(
+                &Target {
+                    make: make_id.to_string(),
+                    model: model_id.to_string(),
+                },
+                1,
+            )?;
             if let RobotsVerdict::Disallowed { rule } = fetcher.robots_verdict(&urls[0]).await? {
                 notes.push(format!("robots.txt forbids the listing pages (`{rule}`)"));
                 break;
@@ -345,7 +406,10 @@ async fn run_probe(config_path: &Path, probe: &Probe) -> anyhow::Result<()> {
             let page = fetcher.get(&urls[0]).await?;
             let parsed = source.parse_page(&page.url, &page.text)?;
             if let Some(total_on_site) = parsed.total {
-                notes.push(format!("{}: {} listed on the site", model.name, total_on_site));
+                notes.push(format!(
+                    "{}: {} listed on the site",
+                    model.name, total_on_site
+                ));
             }
             found.extend(parsed.listings);
         }
@@ -360,11 +424,19 @@ async fn run_probe(config_path: &Path, probe: &Probe) -> anyhow::Result<()> {
         }
         println!("  {} listings read:", found.len());
         for listing in found.iter().take(30) {
-            let year = listing.year.map_or("?".to_string(), |year| year.to_string());
-            let price = listing.price.as_ref().map_or("?".to_string(), ToString::to_string);
-            let mileage = listing
-                .mileage_km
-                .map_or("?".to_string(), |km| format!("{} km", jdm_auction_radar::domain::group_thousands(u64::from(km))));
+            let year = listing
+                .year
+                .map_or("?".to_string(), |year| year.to_string());
+            let price = listing
+                .price
+                .as_ref()
+                .map_or("?".to_string(), ToString::to_string);
+            let mileage = listing.mileage_km.map_or("?".to_string(), |km| {
+                format!(
+                    "{} km",
+                    jdm_auction_radar::domain::group_thousands(u64::from(km))
+                )
+            });
             println!("  {year}  {price:>12}  {mileage:>12}  {}", listing.title);
             println!("        {}", listing.url);
         }
@@ -376,18 +448,29 @@ async fn run_probe(config_path: &Path, probe: &Probe) -> anyhow::Result<()> {
 }
 
 async fn catalog(action: CatalogAction) -> anyhow::Result<()> {
-    let CatalogAction::Sync { out, spacing, save_raw, from_raw } = action;
+    let CatalogAction::Sync {
+        out,
+        spacing,
+        save_raw,
+        from_raw,
+    } = action;
     let spacing = humantime::parse_duration(&spacing)?;
-    let makes = std::fs::read_to_string("catalog/makes.toml").context("run this in the project folder")?;
+    let makes =
+        std::fs::read_to_string("catalog/makes.toml").context("run this in the project folder")?;
     let overrides = std::fs::read_to_string("catalog/overrides.toml")?;
-    let (makes, fixes) = jdm_auction_radar::catalog_sync::read_catalog_files(&makes, &overrides).map_err(|err| anyhow::anyhow!(err))?;
+    let (makes, fixes) = jdm_auction_radar::catalog_sync::read_catalog_files(&makes, &overrides)
+        .map_err(|err| anyhow::anyhow!(err))?;
     let downloaded = match from_raw {
         Some(path) => serde_json::from_str(&std::fs::read_to_string(path)?)?,
         None => {
             println!("Reading model lists from the sites...");
-            let downloaded =
-                jdm_auction_radar::catalog_sync::download(&makes, &jdm_auction_radar::catalog_sync::SyncSettings { request_spacing: spacing })
-                    .await;
+            let downloaded = jdm_auction_radar::catalog_sync::download(
+                &makes,
+                &jdm_auction_radar::catalog_sync::SyncSettings {
+                    request_spacing: spacing,
+                },
+            )
+            .await;
             if let Some(path) = save_raw {
                 std::fs::write(&path, serde_json::to_string_pretty(&downloaded)?)?;
                 println!("Saved the model lists to {}", path.display());
@@ -410,7 +493,10 @@ async fn catalog(action: CatalogAction) -> anyhow::Result<()> {
     std::fs::write(&out, jdm_auction_radar::catalog_sync::to_toml(&generated))?;
     // The catalogue is compiled into the bot, so the new one needs a build.
     if out == Path::new("catalog/cars.toml") {
-        println!("Wrote {}. Run `cargo build --release` to use it in the bot.", out.display());
+        println!(
+            "Wrote {}. Run `cargo build --release` to use it in the bot.",
+            out.display()
+        );
     } else {
         println!("Wrote {}", out.display());
     }

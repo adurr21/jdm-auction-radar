@@ -61,7 +61,8 @@ static NEW_BADGE: LazyLock<Selector> = LazyLock::new(|| sel("span.new"));
 static INDEX_MODELS: LazyLock<Selector> = LazyLock::new(|| sel("a[href]"));
 static MODEL_COUNT: LazyLock<Selector> = LazyLock::new(|| sel("small"));
 
-static VALID_SLUG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z0-9][A-Z0-9_-]*$").expect("valid regex"));
+static VALID_SLUG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Z0-9][A-Z0-9_-]*$").expect("valid regex"));
 
 fn check_slug(slug: &str, thing: &'static str) -> Result<(), SourceError> {
     if VALID_SLUG.is_match(slug) {
@@ -132,9 +133,9 @@ impl super::Source for GooNet {
     fn page_urls(&self, target: &Target, pages: u8) -> Result<Vec<Url>, SourceError> {
         check_slug(&target.make, "make slug")?;
         check_slug(&target.model, "model slug")?;
-        Ok((1..=pages.max(1))
+        (1..=pages.max(1))
             .map(|page| model_page(&self.base, &target.make, &target.model, page))
-            .collect::<Result<_, _>>()?)
+            .collect::<Result<_, _>>()
     }
 
     fn parse_page(&self, page_url: &Url, body: &str) -> Result<SearchResults, SourceError> {
@@ -148,8 +149,12 @@ impl super::Source for GooNet {
 
         let mut listings = Vec::new();
         for item in doc.select(&ITEMS) {
-            let Some(link) = first(item, &LINK) else { continue };
-            let Some(href) = link.attr("href") else { continue };
+            let Some(link) = first(item, &LINK) else {
+                continue;
+            };
+            let Some(href) = link.attr("href") else {
+                continue;
+            };
             let Some(id) = listing_id(href) else { continue };
             let Ok(url) = page_url.join(href.trim()) else {
                 continue;
@@ -157,7 +162,9 @@ impl super::Source for GooNet {
 
             let details: Vec<String> = item.select(&DETAILS).map(text).collect();
             let year = details.first().and_then(|value| domain::parse_year(value));
-            let mileage_km = details.get(2).and_then(|value| domain::parse_mileage_km(value));
+            let mileage_km = details
+                .get(2)
+                .and_then(|value| domain::parse_mileage_km(value));
             let price = first(item, &CAR_PRICE)
                 .and_then(|element| domain::parse_yen(&text(element)))
                 .map(|amount| Price {
@@ -166,7 +173,12 @@ impl super::Source for GooNet {
                 });
 
             let mut extra: Vec<(String, String)> = Vec::new();
-            for (index, label) in [(1usize, "Colour"), (3, "Displacement"), (4, "Steering"), (5, "Transmission")] {
+            for (index, label) in [
+                (1usize, "Colour"),
+                (3, "Displacement"),
+                (4, "Steering"),
+                (5, "Transmission"),
+            ] {
                 if let Some(value) = details.get(index).filter(|value| !value.is_empty()) {
                     extra.push((label.to_string(), value.clone()));
                 }
@@ -188,7 +200,9 @@ impl super::Source for GooNet {
                 grade: None,
                 ends_at: None,
                 listed_at: None,
-                location: first(item, &LOCATION).map(text).filter(|value| !value.is_empty()),
+                location: first(item, &LOCATION)
+                    .map(text)
+                    .filter(|value| !value.is_empty()),
                 image_url: image_of(item),
                 extra,
             });
@@ -214,13 +228,17 @@ impl super::Source for GooNet {
         let doc = Html::parse_document(body);
         let mut models: Vec<SiteModel> = Vec::new();
         for link in doc.select(&INDEX_MODELS) {
-            let Some(href) = link.attr("href") else { continue };
+            let Some(href) = link.attr("href") else {
+                continue;
+            };
             let path = href.trim().trim_matches('/');
             let segments: Vec<&str> = path.split('/').collect();
             if segments.len() != 3 || segments[0] != "usedcars" {
                 continue;
             }
-            let Some(count) = first(link, &MODEL_COUNT) else { continue };
+            let Some(count) = first(link, &MODEL_COUNT) else {
+                continue;
+            };
             models.push(SiteModel {
                 id: segments[2].to_string(),
                 name: text(link)
@@ -256,7 +274,13 @@ mod tests {
     fn page() -> (GooNet, Url) {
         let source = GooNet::with_base(Url::parse("https://example.com/").unwrap());
         let url = source
-            .page_urls(&Target { make: "TOYOTA".into(), model: "SUPRA".into() }, 1)
+            .page_urls(
+                &Target {
+                    make: "TOYOTA".into(),
+                    model: "SUPRA".into(),
+                },
+                1,
+            )
             .unwrap()
             .into_iter()
             .next()
@@ -267,7 +291,10 @@ mod tests {
     #[test]
     fn page_urls_follow_the_sites_layout() {
         let source = GooNet::new();
-        let target = Target { make: "TOYOTA".into(), model: "LAND_CRUISER_70".into() };
+        let target = Target {
+            make: "TOYOTA".into(),
+            model: "LAND_CRUISER_70".into(),
+        };
         let urls = source.page_urls(&target, 3).unwrap();
         let texts: Vec<String> = urls.iter().map(ToString::to_string).collect();
         assert_eq!(
@@ -284,19 +311,30 @@ mod tests {
     #[test]
     fn identifiers_that_do_not_fit_the_site_are_rejected() {
         let source = GooNet::new();
-        let bad = Target { make: "toyota".into(), model: "SUPRA".into() };
+        let bad = Target {
+            make: "toyota".into(),
+            model: "SUPRA".into(),
+        };
         assert!(matches!(
             source.page_urls(&bad, 1),
-            Err(SourceError::BadIdentifier { thing: "make slug", .. })
+            Err(SourceError::BadIdentifier {
+                thing: "make slug",
+                ..
+            })
         ));
-        let bad = Target { make: "TOYOTA".into(), model: "../admin".into() };
+        let bad = Target {
+            make: "TOYOTA".into(),
+            model: "../admin".into(),
+        };
         assert!(source.page_urls(&bad, 1).is_err());
     }
 
     #[test]
     fn a_recorded_result_page_is_read_completely() {
         let (source, url) = page();
-        let parsed = source.parse_page(&url, &fixture!(supra_page1.html)).expect("parses");
+        let parsed = source
+            .parse_page(&url, fixture!(supra_page1.html))
+            .expect("parses");
         assert_eq!(parsed.total, Some(127));
         assert_eq!(parsed.listings.len(), 6);
 
@@ -311,23 +349,38 @@ mod tests {
         assert_eq!(first.mileage_km, Some(40_000));
         assert_eq!(
             first.price,
-            Some(Price { amount: 6_428_000, currency: domain::Currency::Jpy })
+            Some(Price {
+                amount: 6_428_000,
+                currency: domain::Currency::Jpy
+            })
         );
         assert_eq!(first.location.as_deref(), Some("Aichi Japan"));
         assert_eq!(
             first.image_url.as_deref(),
             Some("https://picture1.goo-net.com/9880261225/00208813/J/98802612250020881300200.jpg")
         );
-        assert!(first.extra.contains(&("Badge".to_string(), "NEW".to_string())));
+        assert!(
+            first
+                .extra
+                .contains(&("Badge".to_string(), "NEW".to_string()))
+        );
 
-        let ids: Vec<&str> = parsed.listings.iter().map(|listing| listing.id.as_str()).collect();
+        let ids: Vec<&str> = parsed
+            .listings
+            .iter()
+            .map(|listing| listing.id.as_str())
+            .collect();
         assert!(ids.contains(&"700020016030261218001"));
         // Listing IDs are unique within a page, so the scanner can key on them.
         let unique: std::collections::HashSet<&str> = ids.iter().copied().collect();
         assert_eq!(unique.len(), ids.len());
 
         let detail = |listing: &Listing, label: &str| -> Option<String> {
-            listing.extra.iter().find(|(key, _)| key == label).map(|(_, value)| value.clone())
+            listing
+                .extra
+                .iter()
+                .find(|(key, _)| key == label)
+                .map(|(_, value)| value.clone())
         };
         assert_eq!(detail(first, "Transmission").as_deref(), Some("AT"));
         assert_eq!(detail(first, "Displacement").as_deref(), Some("2000cc"));
@@ -338,7 +391,7 @@ mod tests {
     fn an_unknown_year_is_not_guessed() {
         let (source, url) = page();
         let body = fixture!(supra_page1.html);
-        let parsed = source.parse_page(&url, &body).unwrap();
+        let parsed = source.parse_page(&url, body).unwrap();
         assert!(parsed.listings.iter().all(|listing| listing.year.is_some()));
         let body = body.replace("2019.12", "Unknown year");
         let parsed = source.parse_page(&url, &body).unwrap();
@@ -358,13 +411,26 @@ mod tests {
     #[test]
     fn the_make_page_yields_every_model_with_its_slug() {
         let source = GooNet::new();
-        let models = source.parse_index(&fixture!(toyota_models.html)).expect("parses");
+        let models = source
+            .parse_index(fixture!(toyota_models.html))
+            .expect("parses");
         assert!(models.len() > 200, "got {} models", models.len());
-        let supra = models.iter().find(|model| model.id == "SUPRA").expect("Supra is listed");
+        let supra = models
+            .iter()
+            .find(|model| model.id == "SUPRA")
+            .expect("Supra is listed");
         assert_eq!(supra.name, "SUPRA");
         assert!(supra.count.is_some_and(|count| count > 100));
-        let ids: std::collections::HashSet<&str> = models.iter().map(|model| model.id.as_str()).collect();
-        for expected in ["LAND_CRUISER_70", "MARK_II", "GR_YARIS", "86", "2000GT", "HIACE_VAN"] {
+        let ids: std::collections::HashSet<&str> =
+            models.iter().map(|model| model.id.as_str()).collect();
+        for expected in [
+            "LAND_CRUISER_70",
+            "MARK_II",
+            "GR_YARIS",
+            "86",
+            "2000GT",
+            "HIACE_VAN",
+        ] {
             assert!(ids.contains(expected), "{expected} missing");
         }
         assert_eq!(ids.len(), models.len(), "model slugs are unique");
@@ -386,5 +452,4 @@ mod tests {
         );
         assert!(GooNet::new().index_url("TO YOTA").is_err());
     }
-
 }

@@ -165,7 +165,9 @@ impl Config {
         };
 
         if self.discord.token_env.trim().is_empty() {
-            return Err(invalid("`discord.token_env` must name an environment variable".into()));
+            return Err(invalid(
+                "`discord.token_env` must name an environment variable".into(),
+            ));
         }
 
         if self.scanner.poll_interval < MIN_POLL_INTERVAL {
@@ -175,7 +177,9 @@ impl Config {
             )));
         }
         if self.scanner.request_spacing.is_zero() {
-            return Err(invalid("`scanner.request_spacing` must be greater than zero".into()));
+            return Err(invalid(
+                "`scanner.request_spacing` must be greater than zero".into(),
+            ));
         }
         if self.scanner.seen_retention < Duration::from_secs(24 * 3600) {
             return Err(invalid(
@@ -191,22 +195,26 @@ impl Config {
                     known_sources.join(", ")
                 )));
             }
-            if let Some(interval) = source.poll_interval {
-                if interval < MIN_POLL_INTERVAL {
-                    return Err(invalid(format!(
-                        "`sources.{key}.poll_interval` must be at least {} seconds",
-                        MIN_POLL_INTERVAL.as_secs()
-                    )));
-                }
+            if let Some(interval) = source.poll_interval
+                && interval < MIN_POLL_INTERVAL
+            {
+                return Err(invalid(format!(
+                    "`sources.{key}.poll_interval` must be at least {} seconds",
+                    MIN_POLL_INTERVAL.as_secs()
+                )));
             }
-            if let Some(pages) = source.pages {
-                if !(1..=MAX_PAGES).contains(&pages) {
-                    return Err(invalid(format!(
-                        "`sources.{key}.pages` must be between 1 and {MAX_PAGES}"
-                    )));
-                }
+            if let Some(pages) = source.pages
+                && !(1..=MAX_PAGES).contains(&pages)
+            {
+                return Err(invalid(format!(
+                    "`sources.{key}.pages` must be between 1 and {MAX_PAGES}"
+                )));
             }
-            if source.user_agent.as_ref().is_some_and(|agent| agent.trim().is_empty()) {
+            if source
+                .user_agent
+                .as_ref()
+                .is_some_and(|agent| agent.trim().is_empty())
+            {
                 return Err(invalid(format!(
                     "`sources.{key}.user_agent` must not be empty; remove the line to use the default"
                 )));
@@ -241,10 +249,10 @@ impl Config {
 /// The bot token: from the environment variable named in the config, or else
 /// from the token file. The token is never logged.
 pub fn resolve_token(config: &Config, base_dir: &Path) -> Result<String, ConfigError> {
-    if let Ok(value) = std::env::var(&config.discord.token_env) {
-        if !value.trim().is_empty() {
-            return Ok(value.trim().to_string());
-        }
+    if let Ok(value) = std::env::var(&config.discord.token_env)
+        && !value.trim().is_empty()
+    {
+        return Ok(value.trim().to_string());
     }
     if let Some(token_file) = &config.discord.token_file {
         let path = base_dir.join(token_file);
@@ -314,7 +322,9 @@ mod tests {
     }
 
     fn error_of(text: &str) -> String {
-        load(text).expect_err("config should be rejected").to_string()
+        load(text)
+            .expect_err("config should be rejected")
+            .to_string()
     }
 
     #[test]
@@ -323,10 +333,18 @@ mod tests {
         assert_eq!(config.discord.token_env, "JDM_RADAR_DISCORD_TOKEN");
         assert_eq!(config.storage.path, PathBuf::from("data/radar.db"));
         assert_eq!(config.scanner.poll_interval, Duration::from_secs(900));
-        assert!(!config.sources.get("goo_net").is_some_and(|source| source.enabled));
+        assert!(
+            !config
+                .sources
+                .get("goo_net")
+                .is_some_and(|source| source.enabled)
+        );
         assert!(!config.source("car_sensor").enabled);
         assert_eq!(config.pages_for("goo_net"), 1);
-        assert_eq!(config.poll_interval_for("car_sensor"), config.scanner.poll_interval);
+        assert_eq!(
+            config.poll_interval_for("car_sensor"),
+            config.scanner.poll_interval
+        );
     }
 
     #[test]
@@ -359,10 +377,16 @@ enabled = true
         assert_eq!(config.scanner.poll_interval, Duration::from_secs(1200));
         assert!(config.scanner.announce_existing);
         assert!(config.source("goo_net").enabled);
-        assert_eq!(config.poll_interval_for("goo_net"), Duration::from_secs(3600));
+        assert_eq!(
+            config.poll_interval_for("goo_net"),
+            Duration::from_secs(3600)
+        );
         assert_eq!(config.pages_for("goo_net"), 3);
         assert!(config.source("car_sensor").enabled);
-        assert_eq!(config.poll_interval_for("car_sensor"), Duration::from_secs(1200));
+        assert_eq!(
+            config.poll_interval_for("car_sensor"),
+            Duration::from_secs(1200)
+        );
     }
 
     #[test]
@@ -383,7 +407,10 @@ enabled = true
     #[test]
     fn intervals_below_one_minute_are_rejected() {
         assert!(error_of("[scanner]\npoll_interval = \"30s\"\n").contains("poll_interval"));
-        assert!(error_of("[sources.goo_net]\npoll_interval = \"10s\"\n").contains("sources.goo_net.poll_interval"));
+        assert!(
+            error_of("[sources.goo_net]\npoll_interval = \"10s\"\n")
+                .contains("sources.goo_net.poll_interval")
+        );
     }
 
     #[test]
@@ -432,7 +459,10 @@ enabled = true
         let message = resolve_token(&config, Path::new("."))
             .expect_err("no token")
             .to_string();
-        assert!(message.contains("JDM_RADAR_TEST_TOKEN_NEVER_SET"), "{message}");
+        assert!(
+            message.contains("JDM_RADAR_TEST_TOKEN_NEVER_SET"),
+            "{message}"
+        );
         assert!(message.contains("token_file"), "{message}");
     }
 

@@ -134,7 +134,7 @@ impl Fetcher {
         if let Some(delay) = retry_after.filter(|delay| *delay <= MAX_RETRY_AFTER) {
             return delay;
         }
-        let base = Duration::from_secs(2 * 1 << attempt.saturating_sub(1));
+        let base = Duration::from_secs(2 << attempt.saturating_sub(1));
         base + Duration::from_millis(fastrand::u32(0..1000) as u64)
     }
 
@@ -191,13 +191,10 @@ impl Fetcher {
                         continue;
                     }
                     let final_url = response.url().clone();
-                    let text = response
-                        .text()
-                        .await
-                        .map_err(|err| FetchError::Transport {
-                            url: url.to_string(),
-                            message: err.to_string(),
-                        })?;
+                    let text = response.text().await.map_err(|err| FetchError::Transport {
+                        url: url.to_string(),
+                        message: err.to_string(),
+                    })?;
                     if Self::retriable(status) {
                         return Err(FetchError::Status {
                             url: url.to_string(),
@@ -263,7 +260,8 @@ fn host_key(url: &Url) -> String {
 }
 
 fn robots_url(url: &Url) -> Url {
-    url.join("/robots.txt").expect("every page URL has a robots.txt sibling")
+    url.join("/robots.txt")
+        .expect("every page URL has a robots.txt sibling")
 }
 
 #[cfg(test)]
@@ -273,7 +271,9 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn url(server: &MockServer, path: &str) -> Url {
-        format!("{}{path}", server.uri()).parse().expect("valid url")
+        format!("{}{path}", server.uri())
+            .parse()
+            .expect("valid url")
     }
     #[tokio::test(start_paused = true)]
     async fn pages_are_returned_with_their_status_and_final_url() {
@@ -310,7 +310,17 @@ mod tests {
         );
         let url = url(&server, "/busy");
         let err = fetcher.get(&url).await.expect_err("gives up");
-        assert!(matches!(err, FetchError::Status { status: 503, attempts: 3, .. }), "{err:?}");
+        assert!(
+            matches!(
+                err,
+                FetchError::Status {
+                    status: 503,
+                    attempts: 3,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
         server.verify().await;
     }
 
@@ -378,7 +388,9 @@ mod tests {
         let public = url(&server, "/public/x");
         assert_eq!(
             fetcher.robots_verdict(&private).await.expect("verdict"),
-            RobotsVerdict::Disallowed { rule: "/private".into() }
+            RobotsVerdict::Disallowed {
+                rule: "/private".into()
+            }
         );
         assert_eq!(
             fetcher.robots_verdict(&public).await.expect("verdict"),
@@ -401,7 +413,10 @@ mod tests {
             Duration::from_secs(0),
         );
         let url = url(&server, "/anything");
-        assert_eq!(fetcher.robots_verdict(&url).await.expect("verdict"), RobotsVerdict::Allowed);
+        assert_eq!(
+            fetcher.robots_verdict(&url).await.expect("verdict"),
+            RobotsVerdict::Allowed
+        );
     }
 
     #[tokio::test]
@@ -418,7 +433,10 @@ mod tests {
         let start = std::time::Instant::now();
         let first = fetcher.get(&url).await.expect("first");
         assert!(first.is_ok());
-        assert!(start.elapsed() < spacing, "the first request goes out at once");
+        assert!(
+            start.elapsed() < spacing,
+            "the first request goes out at once"
+        );
 
         // Each further request waits for the spacing to pass since the previous one was sent.
         let mut sent = Vec::new();

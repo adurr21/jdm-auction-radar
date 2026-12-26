@@ -73,8 +73,12 @@ impl SourceKind {
         match self {
             Self::GooNet => "Used cars at Japanese dealers, priced in yen.",
             Self::CarSensor => "Used cars at Japanese dealers, priced in yen, newest first.",
-            Self::CarFromJapan => "Cars for export from Japanese stock, priced in yen, newest first.",
-            Self::YahooAuctions => "Auction listings from dealers and private sellers. Prices are bids.",
+            Self::CarFromJapan => {
+                "Cars for export from Japanese stock, priced in yen, newest first."
+            }
+            Self::YahooAuctions => {
+                "Auction listings from dealers and private sellers. Prices are bids."
+            }
         }
     }
 
@@ -210,7 +214,7 @@ pub fn group_thousands(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, ch) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -309,12 +313,11 @@ pub fn parse_mileage_km(text: &str) -> Option<u32> {
 pub fn parse_year(text: &str) -> Option<i16> {
     let text = text.trim();
     for part in text.split(['.', '/', '-', ' ']) {
-        if part.len() == 4 {
-            if let Ok(year) = part.parse::<i16>() {
-                if (1900..=2100).contains(&year) {
-                    return Some(year);
-                }
-            }
+        if part.len() == 4
+            && let Ok(year) = part.parse::<i16>()
+            && (1900..=2100).contains(&year)
+        {
+            return Some(year);
         }
     }
     None
@@ -398,9 +401,15 @@ mod tests {
     #[test]
     fn calendar_dates() {
         let date = parse_date("2026/12/27", jst()).expect("parses");
-        assert_eq!(date.date_naive(), chrono::NaiveDate::from_ymd_opt(2026, 12, 27).unwrap());
+        assert_eq!(
+            date.date_naive(),
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 27).unwrap()
+        );
         let stamped = parse_date("2026-01-15 09:30", jst()).expect("parses");
-        assert_eq!(jst().with_ymd_and_hms(2026, 1, 15, 9, 30, 0).unwrap(), stamped);
+        assert_eq!(
+            jst().with_ymd_and_hms(2026, 1, 15, 9, 30, 0).unwrap(),
+            stamped
+        );
         assert_eq!(parse_date("27/12/2026", jst()), None);
         assert_eq!(parse_date("new arrival", jst()), None);
     }
@@ -415,10 +424,28 @@ mod tests {
 
     #[test]
     fn prices_format_with_their_symbol() {
-        assert_eq!(Price { amount: 6_428_000, currency: Currency::Jpy }.to_string(), "¥6,428,000");
-        assert_eq!(Price { amount: 56_999, currency: Currency::Usd }.to_string(), "$56,999");
         assert_eq!(
-            Price { amount: 10, currency: Currency::Other("AUD".into()) }.to_string(),
+            Price {
+                amount: 6_428_000,
+                currency: Currency::Jpy
+            }
+            .to_string(),
+            "¥6,428,000"
+        );
+        assert_eq!(
+            Price {
+                amount: 56_999,
+                currency: Currency::Usd
+            }
+            .to_string(),
+            "$56,999"
+        );
+        assert_eq!(
+            Price {
+                amount: 10,
+                currency: Currency::Other("AUD".into())
+            }
+            .to_string(),
             "10 AUD"
         );
     }

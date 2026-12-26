@@ -11,10 +11,10 @@
 
 use std::sync::LazyLock;
 
+use chrono::FixedOffset;
 use regex_lite::Regex;
 use scraper::{Html, Selector};
 use serde::Deserialize;
-use chrono::FixedOffset;
 use url::Url;
 
 use super::html::sel;
@@ -256,11 +256,24 @@ impl super::Source for YahooAuctions {
             }
             if let Some(buy_now) = item.buy_now_price {
                 extra.push((
-                    if item.is_fixed_price { "Price (fixed)" } else { "Buy now" }.into(),
-                    Price { amount: buy_now, currency: Currency::Jpy }.to_string(),
+                    if item.is_fixed_price {
+                        "Price (fixed)"
+                    } else {
+                        "Buy now"
+                    }
+                    .into(),
+                    Price {
+                        amount: buy_now,
+                        currency: Currency::Jpy,
+                    }
+                    .to_string(),
                 ));
             }
-            if let Some(repair) = read_repair(item.car_spec.as_ref().and_then(|spec| spec.repair_type.as_deref())) {
+            if let Some(repair) = read_repair(
+                item.car_spec
+                    .as_ref()
+                    .and_then(|spec| spec.repair_type.as_deref()),
+            ) {
                 extra.push(("Repair history".into(), repair.to_string()));
             }
             extra.push((
@@ -330,7 +343,9 @@ impl super::Source for YahooAuctions {
 
         Ok(SearchResults {
             listings,
-            total: page.total_results_available.and_then(|total| u32::try_from(total).ok()),
+            total: page
+                .total_results_available
+                .and_then(|total| u32::try_from(total).ok()),
         })
     }
 
@@ -357,7 +372,13 @@ mod tests {
     fn page() -> (YahooAuctions, Url) {
         let source = YahooAuctions::with_base(Url::parse("https://example.com/").unwrap());
         let url = source
-            .page_urls(&Target { make: String::new(), model: "スープラ".into() }, 1)
+            .page_urls(
+                &Target {
+                    make: String::new(),
+                    model: "スープラ".into(),
+                },
+                1,
+            )
             .unwrap()
             .into_iter()
             .next()
@@ -368,7 +389,13 @@ mod tests {
     #[test]
     fn page_urls_search_vehicle_titles_newest_first() {
         let urls = YahooAuctions::new()
-            .page_urls(&Target { make: String::new(), model: "スープラ".into() }, 2)
+            .page_urls(
+                &Target {
+                    make: String::new(),
+                    model: "スープラ".into(),
+                },
+                2,
+            )
             .unwrap();
         assert_eq!(
             urls[0].to_string(),
@@ -384,11 +411,26 @@ mod tests {
     fn blank_keywords_are_rejected_and_path_characters_are_encoded() {
         let source = YahooAuctions::new();
         assert!(matches!(
-            source.page_urls(&Target { make: String::new(), model: "   ".into() }, 1),
-            Err(SourceError::BadIdentifier { thing: "search keyword", .. })
+            source.page_urls(
+                &Target {
+                    make: String::new(),
+                    model: "   ".into()
+                },
+                1
+            ),
+            Err(SourceError::BadIdentifier {
+                thing: "search keyword",
+                ..
+            })
         ));
         let url = source
-            .page_urls(&Target { make: String::new(), model: "a/b?c#d".into() }, 1)
+            .page_urls(
+                &Target {
+                    make: String::new(),
+                    model: "a/b?c#d".into(),
+                },
+                1,
+            )
             .unwrap()
             .remove(0);
         assert_eq!(url.path(), "/carsearch/a%2Fb%3Fc%23d");
@@ -398,7 +440,9 @@ mod tests {
     #[test]
     fn a_recorded_result_page_is_read_completely() {
         let (source, url) = page();
-        let parsed = source.parse_page(&url, &fixture!(supra_newest.html)).expect("parses");
+        let parsed = source
+            .parse_page(&url, fixture!(supra_newest.html))
+            .expect("parses");
         assert_eq!(parsed.total, Some(31));
         assert_eq!(parsed.listings.len(), 3);
 
@@ -411,12 +455,23 @@ mod tests {
         assert_eq!(first.mileage_km, Some(29_400));
         assert_eq!(
             first.price,
-            Some(Price { amount: 7_300_000, currency: Currency::Jpy })
+            Some(Price {
+                amount: 7_300_000,
+                currency: Currency::Jpy
+            })
         );
         assert_eq!(first.location.as_deref(), Some("Niigata, 上越市三田新田"));
-        assert_eq!(first.ends_at.map(|date| date.to_rfc3339()).as_deref(), Some("2027-01-02T21:03:19+09:00"));
-        assert_eq!(first.listed_at.map(|date| date.to_rfc3339()).as_deref(), Some("2026-12-26T15:39:10+09:00"));
-        assert!(first.image_url.as_deref().is_some_and(|src| src.starts_with("https://auc-pctr.c.yimg.jp/") && !src.contains('?')));
+        assert_eq!(
+            first.ends_at.map(|date| date.to_rfc3339()).as_deref(),
+            Some("2027-01-02T21:03:19+09:00")
+        );
+        assert_eq!(
+            first.listed_at.map(|date| date.to_rfc3339()).as_deref(),
+            Some("2026-12-26T15:39:10+09:00")
+        );
+        assert!(first.image_url.as_deref().is_some_and(|src| {
+            src.starts_with("https://auc-pctr.c.yimg.jp/") && !src.contains('?')
+        }));
 
         let extra = |listing: &Listing, label: &str| -> Option<String> {
             listing
@@ -427,8 +482,16 @@ mod tests {
         };
         assert_eq!(extra(first, "Repair history").as_deref(), Some("None"));
         assert_eq!(extra(first, "Seller").as_deref(), Some("Dealer"));
-        assert_eq!(extra(first, "Bids"), None, "an auction with no bids has no bid count");
-        assert_eq!(extra(first, "Buy now"), None, "this auction has no buy-now price");
+        assert_eq!(
+            extra(first, "Bids"),
+            None,
+            "an auction with no bids has no bid count"
+        );
+        assert_eq!(
+            extra(first, "Buy now"),
+            None,
+            "this auction has no buy-now price"
+        );
     }
 
     #[test]
@@ -450,9 +513,8 @@ mod tests {
         let data = serde_json::json!({ "props": { "pageProps": { "initialState": { "search": {
             "items": { "listing": { "items": [item], "totalResultsAvailable": 1 }
         }}}}}});
-        let body = format!(
-            "<script id=\"__NEXT_DATA__\" type=\"application/json\">{data}</script>"
-        );
+        let body =
+            format!("<script id=\"__NEXT_DATA__\" type=\"application/json\">{data}</script>");
         let parsed = source.parse_page(&url, &body).expect("parses");
         let listing = &parsed.listings[0];
         let extra = |label: &str| -> Option<String> {
@@ -464,21 +526,33 @@ mod tests {
         };
         assert_eq!(extra("Bids").as_deref(), Some("5"));
         assert_eq!(extra("Buy now").as_deref(), Some("¥2,500,000"));
-        assert_eq!(extra("Repair history").as_deref(), Some("Repaired (accident history)"));
+        assert_eq!(
+            extra("Repair history").as_deref(),
+            Some("Repaired (accident history)")
+        );
         assert_eq!(extra("Seller").as_deref(), Some("Private seller"));
         assert_eq!(extra("Mileage").as_deref(), Some("Not stated"));
         assert_eq!(listing.mileage_km, None);
         assert_eq!(listing.year, Some(1994));
         assert_eq!(listing.location.as_deref(), Some("Yokohama"));
-        assert_eq!(listing.image_url.as_deref(), Some("https://img.example/a.jpg"));
+        assert_eq!(
+            listing.image_url.as_deref(),
+            Some("https://img.example/a.jpg")
+        );
     }
 
     #[test]
     fn listings_with_unknown_mileage_do_not_invent_one() {
         let (source, url) = page();
-        let parsed = source.parse_page(&url, &fixture!(supra_newest.html)).unwrap();
+        let parsed = source
+            .parse_page(&url, fixture!(supra_newest.html))
+            .unwrap();
         for listing in &parsed.listings {
-            if listing.extra.iter().any(|(key, value)| key == "Mileage" && value == "Not stated") {
+            if listing
+                .extra
+                .iter()
+                .any(|(key, value)| key == "Mileage" && value == "Not stated")
+            {
                 assert_eq!(listing.mileage_km, None);
             }
         }
@@ -510,7 +584,8 @@ mod tests {
         assert_eq!(prefecture("13"), Some("Tokyo"));
         assert_eq!(prefecture("47"), Some("Okinawa"));
         assert_eq!(prefecture("99"), None);
-        let known: std::collections::HashSet<&str> = PREFECTURES.iter().map(|(code, _)| *code).collect();
+        let known: std::collections::HashSet<&str> =
+            PREFECTURES.iter().map(|(code, _)| *code).collect();
         assert_eq!(known.len(), 47, "prefecture codes are unique");
     }
 
@@ -518,7 +593,10 @@ mod tests {
     fn times_and_repair_codes_are_read_or_left_out() {
         assert_eq!(time(Some("yesterday")), None);
         assert_eq!(read_repair(Some("NONE")), Some("None"));
-        assert_eq!(read_repair(Some("EXISTS")), Some("Repaired (accident history)"));
+        assert_eq!(
+            read_repair(Some("EXISTS")),
+            Some("Repaired (accident history)")
+        );
         assert_eq!(read_repair(Some("NEW_CODE")), None);
     }
 }

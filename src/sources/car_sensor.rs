@@ -8,14 +8,14 @@
 
 use std::sync::LazyLock;
 
-use chrono::{Datelike, DateTime, Duration, TimeZone};
+use chrono::{DateTime, Datelike, Duration, TimeZone};
 use regex_lite::Regex;
 use scraper::{ElementRef, Html, Selector};
 use url::Url;
 
 use super::html::{first, sel, text};
 use super::{SearchResults, SiteModel, SourceError, Target};
-use crate::domain::{self, jst, Currency, Listing, Price, SourceKind};
+use crate::domain::{self, Currency, Listing, Price, SourceKind, jst};
 
 const NAME: &str = "CARSENSOR";
 const NEWEST_FIRST: &str = "SORT=19";
@@ -81,14 +81,19 @@ static INDEX_CHECKBOX: LazyLock<Selector> = LazyLock::new(|| sel("input[name='CA
 static INDEX_ITEM: LazyLock<Selector> = LazyLock::new(|| sel("div.shashuList__category__item"));
 static INDEX_CATALOGUE: LazyLock<Selector> = LazyLock::new(|| sel("a[href^='/catalog/']"));
 
-static VALID_MAKER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z]{2}$").expect("valid regex"));
-static VALID_SERIES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^S\d{3}$").expect("valid regex"));
+static VALID_MAKER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Z]{2}$").expect("valid regex"));
+static VALID_SERIES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^S\d{3}$").expect("valid regex"));
 static RESULT_COUNT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[0-9,]+台掲載中").expect("valid regex"));
 static FOUR_DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}").expect("valid regex"));
-static LAZY_IMAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new("data-original=\"(//[^\"<>]+)\"").expect("valid regex"));
-static FALLBACK_IMAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new("<img[^>]*\\ssrc=\"(//[^\"<>]+)\"").expect("valid regex"));
-static MONTH_DAY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d{1,2})/(\d{1,2})$").expect("valid regex"));
+static LAZY_IMAGE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("data-original=\"(//[^\"<>]+)\"").expect("valid regex"));
+static FALLBACK_IMAGE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("<img[^>]*\\ssrc=\"(//[^\"<>]+)\"").expect("valid regex"));
+static MONTH_DAY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\d{1,2})/(\d{1,2})$").expect("valid regex"));
 
 fn check(target: &Target) -> Result<(), SourceError> {
     for (value, thing, pattern) in [
@@ -109,7 +114,12 @@ fn check(target: &Target) -> Result<(), SourceError> {
 /// Reads a price written in units of 10,000 yen, e.g. `822` + `.3` for
 /// 8,223,000 yen, or `958` on its own.
 fn read_man_yen(container: ElementRef<'_>, main: &Selector, sub: &Selector) -> Option<u64> {
-    let whole: f64 = first(container, main)?.text().collect::<String>().trim().parse().ok()?;
+    let whole: f64 = first(container, main)?
+        .text()
+        .collect::<String>()
+        .trim()
+        .parse()
+        .ok()?;
     let fraction: f64 = first(container, sub)
         .and_then(|element| element.text().collect::<String>().trim().parse().ok())
         .unwrap_or(0.0);
@@ -123,7 +133,10 @@ fn read_man_yen(container: ElementRef<'_>, main: &Selector, sub: &Selector) -> O
 
 /// The date of a `NEW` badge such as `12/26`. The site shows no year, so the
 /// date is taken to be the most recent one that is not in the future.
-fn listed_date(badge: &str, now: DateTime<chrono::FixedOffset>) -> Option<DateTime<chrono::FixedOffset>> {
+fn listed_date(
+    badge: &str,
+    now: DateTime<chrono::FixedOffset>,
+) -> Option<DateTime<chrono::FixedOffset>> {
     let groups = MONTH_DAY.captures(badge.trim())?;
     let month: u32 = groups.get(1)?.as_str().parse().ok()?;
     let day: u32 = groups.get(2)?.as_str().parse().ok()?;
@@ -258,7 +271,9 @@ impl super::Source for CarSensor {
             let spec = |label: &str| -> Option<String> {
                 cassette
                     .select(&SPEC_BOX)
-                    .find(|field| first(*field, &SPEC_TITLE).is_some_and(|title| text(title) == label))
+                    .find(|field| {
+                        first(*field, &SPEC_TITLE).is_some_and(|title| text(title) == label)
+                    })
                     .and_then(|field| first(field, &SPEC_DATA))
                     .map(text)
             };
@@ -279,7 +294,9 @@ impl super::Source for CarSensor {
                 id: id.to_string(),
                 url: url.to_string(),
                 title: first(cassette, &TITLE_LINK).map(text).unwrap_or_default(),
-                make: first(cassette, &MAKE).map(text).filter(|make| !make.is_empty()),
+                make: first(cassette, &MAKE)
+                    .map(text)
+                    .filter(|make| !make.is_empty()),
                 model: None,
                 year,
                 mileage_km,
@@ -330,17 +347,25 @@ impl super::Source for CarSensor {
         let doc = Html::parse_document(body);
         let mut models: Vec<SiteModel> = Vec::new();
         for item in doc.select(&INDEX_ITEM) {
-            let Some(checkbox) = first(item, &INDEX_CHECKBOX) else { continue };
-            let Some(code) = checkbox.attr("value") else { continue };
+            let Some(checkbox) = first(item, &INDEX_CHECKBOX) else {
+                continue;
+            };
+            let Some(code) = checkbox.attr("value") else {
+                continue;
+            };
             if code.ends_with("_S999") {
                 // "Other" is not a model.
                 continue;
             }
-            let Some(label_id) = checkbox.attr("id") else { continue };
+            let Some(label_id) = checkbox.attr("id") else {
+                continue;
+            };
             let Ok(label) = Selector::parse(&format!("label[for=\"{label_id}\"] a")) else {
                 continue;
             };
-            let Some(link) = first(item, &label) else { continue };
+            let Some(link) = first(item, &label) else {
+                continue;
+            };
             let name: String = link
                 .children()
                 .take_while(|child| child.value().as_text().is_some())
@@ -351,11 +376,7 @@ impl super::Source for CarSensor {
                 .next()
                 .and_then(|element| domain::parse_count(&text(element)));
             models.push(SiteModel {
-                id: code
-                    .rsplit('_')
-                    .next()
-                    .unwrap_or(code)
-                    .to_string(),
+                id: code.rsplit('_').next().unwrap_or(code).to_string(),
                 name: name.trim().to_string(),
                 alt_name: first(item, &INDEX_CATALOGUE)
                     .and_then(|link| link.attr("href"))
@@ -391,7 +412,13 @@ mod tests {
         let source = CarSensor::with_base(Url::parse("https://example.com/").unwrap())
             .at(jst().with_ymd_and_hms(2026, 12, 26, 12, 0, 0).unwrap());
         let url = source
-            .page_urls(&Target { make: "TO".into(), model: "S086".into() }, 2)
+            .page_urls(
+                &Target {
+                    make: "TO".into(),
+                    model: "S086".into(),
+                },
+                2,
+            )
             .unwrap()
             .into_iter()
             .next()
@@ -402,7 +429,13 @@ mod tests {
     #[test]
     fn page_urls_are_ordered_newest_first() {
         let urls = CarSensor::new()
-            .page_urls(&Target { make: "TO".into(), model: "S086".into() }, 2)
+            .page_urls(
+                &Target {
+                    make: "TO".into(),
+                    model: "S086".into(),
+                },
+                2,
+            )
             .unwrap();
         assert_eq!(
             urls[0].to_string(),
@@ -417,15 +450,37 @@ mod tests {
     #[test]
     fn identifiers_that_do_not_fit_the_site_are_rejected() {
         let source = CarSensor::new();
-        assert!(source.page_urls(&Target { make: "TOYOTA".into(), model: "S086".into() }, 1).is_err());
-        assert!(source.page_urls(&Target { make: "TO".into(), model: "SUPRA".into() }, 1).is_err());
+        assert!(
+            source
+                .page_urls(
+                    &Target {
+                        make: "TOYOTA".into(),
+                        model: "S086".into()
+                    },
+                    1
+                )
+                .is_err()
+        );
+        assert!(
+            source
+                .page_urls(
+                    &Target {
+                        make: "TO".into(),
+                        model: "SUPRA".into()
+                    },
+                    1
+                )
+                .is_err()
+        );
         assert!(source.index_url("t").is_err());
     }
 
     #[test]
     fn a_recorded_result_page_is_read_completely() {
         let (source, url) = page();
-        let parsed = source.parse_page(&url, &fixture!(supra_newest.html)).expect("parses");
+        let parsed = source
+            .parse_page(&url, fixture!(supra_newest.html))
+            .expect("parses");
         assert_eq!(parsed.total, Some(210));
         assert_eq!(parsed.listings.len(), 3);
 
@@ -435,13 +490,20 @@ mod tests {
             first.url,
             "https://example.com/usedcar/detail/AU7634031754/index.html"
         );
-        assert!(first.title.starts_with("スープラ 3.0 RZ"), "{}", first.title);
+        assert!(
+            first.title.starts_with("スープラ 3.0 RZ"),
+            "{}",
+            first.title
+        );
         assert_eq!(first.make.as_deref(), Some("トヨタ"));
         assert_eq!(first.year, Some(2024));
         assert_eq!(first.mileage_km, Some(11_000));
         assert_eq!(
             first.price,
-            Some(Price { amount: 8_223_000, currency: Currency::Jpy })
+            Some(Price {
+                amount: 8_223_000,
+                currency: Currency::Jpy
+            })
         );
         assert_eq!(first.location.as_deref(), Some("福岡県 糟屋郡"));
         assert_eq!(
@@ -469,29 +531,51 @@ mod tests {
         assert!(extra("Dealer").is_some());
         assert!(first.extra.iter().any(|(key, _)| key == "Badge"));
 
-        let ids: std::collections::HashSet<&str> = parsed.listings.iter().map(|l| l.id.as_str()).collect();
+        let ids: std::collections::HashSet<&str> =
+            parsed.listings.iter().map(|l| l.id.as_str()).collect();
         assert_eq!(ids.len(), parsed.listings.len());
     }
 
     #[test]
     fn every_listing_on_the_page_has_an_id_title_and_price_or_none() {
         let (source, url) = page();
-        let parsed = source.parse_page(&url, &fixture!(supra_newest.html)).unwrap();
+        let parsed = source
+            .parse_page(&url, fixture!(supra_newest.html))
+            .unwrap();
         assert!(parsed.listings.iter().all(|listing| !listing.id.is_empty()));
-        assert!(parsed.listings.iter().all(|listing| !listing.title.is_empty()));
+        assert!(
+            parsed
+                .listings
+                .iter()
+                .all(|listing| !listing.title.is_empty())
+        );
         assert!(parsed.listings.iter().all(|listing| listing.year.is_some()));
         // Most listings carry a price; the ones that do not must be `None`.
-        let priced = parsed.listings.iter().filter(|listing| listing.price.is_some()).count();
-        assert!(priced >= parsed.listings.len() - 3, "{priced} of {} priced", parsed.listings.len());
+        let priced = parsed
+            .listings
+            .iter()
+            .filter(|listing| listing.price.is_some())
+            .count();
+        assert!(
+            priced >= parsed.listings.len() - 3,
+            "{priced} of {} priced",
+            parsed.listings.len()
+        );
     }
 
     #[test]
     fn prices_in_man_yen_keep_their_fraction() {
         let (source, url) = page();
-        let parsed = source.parse_page(&url, &fixture!(supra_newest.html)).unwrap();
+        let parsed = source
+            .parse_page(&url, fixture!(supra_newest.html))
+            .unwrap();
         for listing in &parsed.listings {
             if let Some(price) = &listing.price {
-                assert_eq!(price.amount % 1_000, 0, "a tenth of a man yen is 1,000 yen: {price}");
+                assert_eq!(
+                    price.amount % 1_000,
+                    0,
+                    "a tenth of a man yen is 1,000 yen: {price}"
+                );
             }
         }
         let body = fixture!(supra_newest.html).replace(
@@ -499,7 +583,10 @@ mod tests {
             "<span class=\"basePrice__mainPriceNum\">958</span>",
         );
         let parsed = source.parse_page(&url, &body).unwrap();
-        assert_eq!(parsed.listings[0].price.as_ref().map(|price| price.amount), Some(9_580_000));
+        assert_eq!(
+            parsed.listings[0].price.as_ref().map(|price| price.amount),
+            Some(9_580_000)
+        );
     }
 
     #[test]
@@ -529,17 +616,29 @@ mod tests {
 
     #[test]
     fn the_maker_page_yields_every_series_with_its_catalogue_slug() {
-        let models = CarSensor::new().parse_index(&fixture!(toyota_series.html)).expect("parses");
+        let models = CarSensor::new()
+            .parse_index(fixture!(toyota_series.html))
+            .expect("parses");
         assert!(models.len() > 220, "got {} series", models.len());
-        let supra = models.iter().find(|model| model.id == "S086").expect("Supra series");
+        let supra = models
+            .iter()
+            .find(|model| model.id == "S086")
+            .expect("Supra series");
         assert_eq!(supra.name, "スープラ");
         assert_eq!(supra.alt_name.as_deref(), Some("supra"));
         assert_eq!(supra.count, Some(210));
-        assert!(!models.iter().any(|model| model.id == "S999"), "other is not a model");
-        let ids: std::collections::HashSet<&str> = models.iter().map(|model| model.id.as_str()).collect();
+        assert!(
+            !models.iter().any(|model| model.id == "S999"),
+            "other is not a model"
+        );
+        let ids: std::collections::HashSet<&str> =
+            models.iter().map(|model| model.id.as_str()).collect();
         assert_eq!(ids.len(), models.len(), "series codes are unique");
         assert_eq!(
-            models.iter().find(|model| model.id == "S058").and_then(|model| model.alt_name.as_deref()),
+            models
+                .iter()
+                .find(|model| model.id == "S058")
+                .and_then(|model| model.alt_name.as_deref()),
             Some("crown_majesta")
         );
     }

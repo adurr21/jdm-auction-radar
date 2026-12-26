@@ -28,7 +28,12 @@ impl Search {
     /// first run from later ones.
     #[must_use]
     pub fn key(&self) -> String {
-        format!("{}|{}|{}", self.source.key(), self.target.make, self.target.model)
+        format!(
+            "{}|{}|{}",
+            self.source.key(),
+            self.target.make,
+            self.target.model
+        )
     }
 }
 
@@ -44,7 +49,10 @@ pub fn plan(watches: &[Watch], sources: &[SourceKind], catalog: &Catalog) -> Vec
     let mut groups: BTreeMap<(SourceKind, String, String), Search> = BTreeMap::new();
     for watch in watches.iter().filter(|watch| watch.enabled) {
         let Some(make) = catalog.make(&watch.make_id) else {
-            tracing::warn!(watch = watch.id, "watch refers to a make that is no longer in the catalogue");
+            tracing::warn!(
+                watch = watch.id,
+                "watch refers to a make that is no longer in the catalogue"
+            );
             continue;
         };
         let models: Vec<&crate::catalog::Model> = if watch.model_id == ANY_MODEL {
@@ -53,7 +61,10 @@ pub fn plan(watches: &[Watch], sources: &[SourceKind], catalog: &Catalog) -> Vec
             match catalog.model(&watch.make_id, &watch.model_id) {
                 Some((_, model)) => vec![model],
                 None => {
-                    tracing::warn!(watch = watch.id, "watch refers to a model that is no longer in the catalogue");
+                    tracing::warn!(
+                        watch = watch.id,
+                        "watch refers to a model that is no longer in the catalogue"
+                    );
                     continue;
                 }
             }
@@ -88,8 +99,15 @@ pub fn plan(watches: &[Watch], sources: &[SourceKind], catalog: &Catalog) -> Vec
 /// Whether a listing passes a watch's limits.
 #[must_use]
 pub fn passes(listing: &Listing, filters: &Filters) -> bool {
-    let Filters { min_year, max_year, max_price_jpy, max_mileage_km } = *filters;
-    let year_ok = |year: i16| min_year.is_none_or(|min| year >= min) && max_year.is_none_or(|max| year <= max);
+    let Filters {
+        min_year,
+        max_year,
+        max_price_jpy,
+        max_mileage_km,
+    } = *filters;
+    let year_ok = |year: i16| {
+        min_year.is_none_or(|min| year >= min) && max_year.is_none_or(|max| year <= max)
+    };
     match (listing.year, min_year, max_year) {
         // A limit on the year rules out listings without a year.
         (None, None, None) => {}
@@ -103,10 +121,10 @@ pub fn passes(listing: &Listing, filters: &Filters) -> bool {
             _ => return false,
         }
     }
-    if let Some(max) = max_mileage_km {
-        if !listing.mileage_km.is_some_and(|mileage| mileage <= max) {
-            return false;
-        }
+    if let Some(max) = max_mileage_km
+        && !listing.mileage_km.is_some_and(|mileage| mileage <= max)
+    {
+        return false;
     }
     true
 }
@@ -172,7 +190,18 @@ source_ids = { goo_net = "TRD_86" }
         );
         let mut summary: Vec<String> = searches
             .iter()
-            .map(|search| format!("{:?} {:?} -> {:?}", search.source, search.target, search.watches.iter().map(|watch| watch.id).collect::<Vec<_>>()))
+            .map(|search| {
+                format!(
+                    "{:?} {:?} -> {:?}",
+                    search.source,
+                    search.target,
+                    search
+                        .watches
+                        .iter()
+                        .map(|watch| watch.id)
+                        .collect::<Vec<_>>()
+                )
+            })
             .collect();
         summary.sort();
         assert_eq!(
@@ -185,34 +214,69 @@ source_ids = { goo_net = "TRD_86" }
         );
         assert_eq!(
             searches[0].key(),
-            format!("{}|{}|{}", searches[0].source.key(), searches[0].target.make, searches[0].target.model)
+            format!(
+                "{}|{}|{}",
+                searches[0].source.key(),
+                searches[0].target.make,
+                searches[0].target.model
+            )
         );
     }
 
     #[test]
     fn a_watch_on_every_model_searches_each_model_of_that_make() {
-        let searches = plan(&[watch(5, "toyota", ANY_MODEL, true)], &[SourceKind::GooNet], &catalog());
-        let mut labels: Vec<&str> = searches.iter().map(|search| search.label.as_str()).collect();
+        let searches = plan(
+            &[watch(5, "toyota", ANY_MODEL, true)],
+            &[SourceKind::GooNet],
+            &catalog(),
+        );
+        let mut labels: Vec<&str> = searches
+            .iter()
+            .map(|search| search.label.as_str())
+            .collect();
         labels.sort();
         assert_eq!(labels, ["Toyota Supra", "Toyota TRD 86"]);
-        assert!(searches.iter().all(|search| search.watches.len() == 1 && search.watches[0].id == 5));
-        assert!(searches.iter().all(|search| search.key().starts_with("goo_net|TOYOTA|")));
+        assert!(
+            searches
+                .iter()
+                .all(|search| search.watches.len() == 1 && search.watches[0].id == 5)
+        );
+        assert!(
+            searches
+                .iter()
+                .all(|search| search.key().starts_with("goo_net|TOYOTA|"))
+        );
     }
 
     #[test]
     fn sites_searched_by_keyword_get_the_model_without_a_make() {
-        let searches = plan(&[watch(1, "toyota", "supra", true)], &[SourceKind::YahooAuctions], &catalog());
+        let searches = plan(
+            &[watch(1, "toyota", "supra", true)],
+            &[SourceKind::YahooAuctions],
+            &catalog(),
+        );
         assert_eq!(searches.len(), 1);
         assert_eq!(searches[0].target.model, "スープラ");
-        assert_eq!(searches[0].target.make, "", "Yahoo! searches titles, so no make is needed");
+        assert_eq!(
+            searches[0].target.make, "",
+            "Yahoo! searches titles, so no make is needed"
+        );
         assert_eq!(searches[0].key(), "yahoo_auctions||スープラ");
     }
 
     #[test]
     fn searches_only_run_on_sites_that_know_the_model() {
-        let searches = plan(&[watch(3, "toyota", "trd-86", true)], &[SourceKind::CarSensor], &catalog());
+        let searches = plan(
+            &[watch(3, "toyota", "trd-86", true)],
+            &[SourceKind::CarSensor],
+            &catalog(),
+        );
         assert!(searches.is_empty());
-        let searches = plan(&[watch(9, "toyota", "gone", true)], &[SourceKind::GooNet], &catalog());
+        let searches = plan(
+            &[watch(9, "toyota", "gone", true)],
+            &[SourceKind::GooNet],
+            &catalog(),
+        );
         assert!(searches.is_empty());
     }
 
@@ -226,7 +290,10 @@ source_ids = { goo_net = "TRD_86" }
             model: None,
             year,
             mileage_km: mileage,
-            price: price.map(|amount| Price { amount, currency: Currency::Jpy }),
+            price: price.map(|amount| Price {
+                amount,
+                currency: Currency::Jpy,
+            }),
             grade: None,
             ends_at: None,
             listed_at: None,
@@ -238,14 +305,37 @@ source_ids = { goo_net = "TRD_86" }
 
     #[test]
     fn limits_are_applied_and_unknown_values_fail_closed() {
-        let filters = Filters { min_year: Some(1993), max_year: Some(2002), max_price_jpy: Some(4_000_000), max_mileage_km: Some(100_000) };
-        assert!(passes(&listing(Some(1998), Some(2_000_000), Some(64_000)), &filters));
-        assert!(!passes(&listing(Some(2003), Some(2_000_000), Some(64_000)), &filters));
-        assert!(!passes(&listing(Some(1998), Some(5_000_000), Some(64_000)), &filters));
-        assert!(!passes(&listing(Some(1998), Some(2_000_000), Some(120_000)), &filters));
+        let filters = Filters {
+            min_year: Some(1993),
+            max_year: Some(2002),
+            max_price_jpy: Some(4_000_000),
+            max_mileage_km: Some(100_000),
+        };
+        assert!(passes(
+            &listing(Some(1998), Some(2_000_000), Some(64_000)),
+            &filters
+        ));
+        assert!(!passes(
+            &listing(Some(2003), Some(2_000_000), Some(64_000)),
+            &filters
+        ));
+        assert!(!passes(
+            &listing(Some(1998), Some(5_000_000), Some(64_000)),
+            &filters
+        ));
+        assert!(!passes(
+            &listing(Some(1998), Some(2_000_000), Some(120_000)),
+            &filters
+        ));
         // A listing the site shows without a year or mileage cannot satisfy a limit on it.
-        assert!(!passes(&listing(None, Some(2_000_000), Some(64_000)), &filters));
-        assert!(!passes(&listing(Some(1998), Some(2_000_000), None), &filters));
+        assert!(!passes(
+            &listing(None, Some(2_000_000), Some(64_000)),
+            &filters
+        ));
+        assert!(!passes(
+            &listing(Some(1998), Some(2_000_000), None),
+            &filters
+        ));
         assert!(!passes(&listing(Some(1998), None, Some(64_000)), &filters));
     }
 
@@ -256,15 +346,24 @@ source_ids = { goo_net = "TRD_86" }
 
     #[test]
     fn a_yen_limit_does_not_accept_a_dollar_price() {
-        let filters = Filters { max_price_jpy: Some(100_000), ..Filters::default() };
+        let filters = Filters {
+            max_price_jpy: Some(100_000),
+            ..Filters::default()
+        };
         let mut dollars = listing(Some(1998), None, None);
-        dollars.price = Some(Price { amount: 50_000, currency: Currency::Usd });
+        dollars.price = Some(Price {
+            amount: 50_000,
+            currency: Currency::Usd,
+        });
         assert!(!passes(&dollars, &filters));
     }
 
     #[test]
     fn a_year_limit_rules_out_listings_without_a_year() {
-        let filters = Filters { min_year: Some(1990), ..Filters::default() };
+        let filters = Filters {
+            min_year: Some(1990),
+            ..Filters::default()
+        };
         assert!(!passes(&listing(None, None, None), &filters));
         assert!(passes(&listing(Some(1991), None, None), &filters));
     }

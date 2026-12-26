@@ -82,27 +82,41 @@ pub struct Downloaded {
 /// # Errors
 ///
 /// Returns an error describing the first problem in either file.
-pub fn read_catalog_files(makes: &str, overrides: &str) -> Result<(Vec<MakeSpec>, Vec<Fix>), String> {
-    let makes: MakesFile = toml::from_str(makes).map_err(|err| format!("makes.toml: {}", err.message()))?;
+pub fn read_catalog_files(
+    makes: &str,
+    overrides: &str,
+) -> Result<(Vec<MakeSpec>, Vec<Fix>), String> {
+    let makes: MakesFile =
+        toml::from_str(makes).map_err(|err| format!("makes.toml: {}", err.message()))?;
     if makes.make.is_empty() {
         return Err("makes.toml lists no make".to_string());
     }
-    let fixes: FixesFile = toml::from_str(overrides).map_err(|err| format!("overrides.toml: {}", err.message()))?;
+    let fixes: FixesFile =
+        toml::from_str(overrides).map_err(|err| format!("overrides.toml: {}", err.message()))?;
     let mut seen = std::collections::HashSet::new();
     for make in &makes.make {
         if !seen.insert(make.id.clone()) {
             return Err(format!("makes.toml: make `{}` is listed twice", make.id));
         }
         if make.ids.is_empty() {
-            return Err(format!("makes.toml: make `{}` has no site identifiers", make.id));
+            return Err(format!(
+                "makes.toml: make `{}` has no site identifiers",
+                make.id
+            ));
         }
     }
     for fix in &fixes.fix {
         if fix.name.is_none() && !fix.hide {
-            return Err(format!("overrides.toml: the fix for make `{}` needs a name or `hide = true`", fix.make));
+            return Err(format!(
+                "overrides.toml: the fix for make `{}` needs a name or `hide = true`",
+                fix.make
+            ));
         }
         if fix.ids.is_empty() {
-            return Err(format!("overrides.toml: the fix for make `{}` names no site identifier", fix.make));
+            return Err(format!(
+                "overrides.toml: the fix for make `{}` names no site identifier",
+                fix.make
+            ));
         }
         for key in fix.ids.keys() {
             if SourceKind::from_key(key).is_none() {
@@ -113,7 +127,10 @@ pub fn read_catalog_files(makes: &str, overrides: &str) -> Result<(Vec<MakeSpec>
             }
         }
         if !makes.make.iter().any(|make| make.id == fix.make) {
-            return Err(format!("overrides.toml: the fix refers to make `{}` which makes.toml does not list", fix.make));
+            return Err(format!(
+                "overrides.toml: the fix refers to make `{}` which makes.toml does not list",
+                fix.make
+            ));
         }
     }
     Ok((makes.make, fixes.fix))
@@ -150,7 +167,11 @@ pub async fn download(makes: &[MakeSpec], settings: &SyncSettings) -> Downloaded
     result
 }
 
-type SiteRead = (String, Vec<(String, Vec<SiteModel>)>, Vec<(String, String, String)>);
+type SiteRead = (
+    String,
+    Vec<(String, Vec<SiteModel>)>,
+    Vec<(String, String, String)>,
+);
 
 async fn read_site(source: &dyn Source, makes: &[MakeSpec], settings: &SyncSettings) -> SiteRead {
     let kind = source.kind();
@@ -187,7 +208,11 @@ async fn read_site(source: &dyn Source, makes: &[MakeSpec], settings: &SyncSetti
     (key, lists, problems)
 }
 
-async fn read_models(fetcher: &Fetcher, source: &dyn Source, url: &Url) -> Result<Vec<SiteModel>, String> {
+async fn read_models(
+    fetcher: &Fetcher,
+    source: &dyn Source,
+    url: &Url,
+) -> Result<Vec<SiteModel>, String> {
     if matches!(
         fetcher.robots_verdict(url).await.ok(),
         Some(RobotsVerdict::Disallowed { .. })
@@ -198,7 +223,9 @@ async fn read_models(fetcher: &Fetcher, source: &dyn Source, url: &Url) -> Resul
     if !page.is_ok() {
         return Err(format!("HTTP {}", page.status));
     }
-    source.parse_index(&page.text).map_err(|err| err.to_string())
+    source
+        .parse_index(&page.text)
+        .map_err(|err| err.to_string())
 }
 
 /// The spelling-independent key two sites' entries share when they list the
@@ -229,7 +256,13 @@ pub fn join_key(slug: &str, make_id: &str) -> String {
     /// `midgetii` becomes `midget2`, so a glued roman numeral matches a split
     /// one. Only a letter may sit in front of the numeral.
     fn with_roman_suffix(word: &str) -> String {
-        for (numeral, digit) in [("viii", "8"), ("iii", "3"), ("ii", "2"), ("iv", "4"), ("vi", "6")] {
+        for (numeral, digit) in [
+            ("viii", "8"),
+            ("iii", "3"),
+            ("ii", "2"),
+            ("iv", "4"),
+            ("vi", "6"),
+        ] {
             if word.len() > numeral.len() && word.ends_with(numeral) {
                 let stem = &word[..word.len() - numeral.len()];
                 if stem.ends_with(|c: char| c.is_ascii_alphabetic()) {
@@ -251,13 +284,12 @@ pub fn join_key(slug: &str, make_id: &str) -> String {
     // Drop the make's own name in front of the model, written as its own word
     // (`lexus_rx`) or glued to it (`mazda6`). A model that is only the make's
     // name keeps it.
-    loop {
-        let Some(first) = words.first() else {
-            break;
-        };
-        let glued = make_words
-            .iter()
-            .find_map(|make_word| first.strip_prefix(make_word).filter(|rest| !rest.is_empty()));
+    while let Some(first) = words.first().cloned() {
+        let glued = make_words.iter().find_map(|make_word| {
+            first
+                .strip_prefix(make_word)
+                .filter(|rest| !rest.is_empty())
+        });
         let own_word = words.len() > 1 && make_words.contains(&first.as_str());
         let Some(rest) = glued.or(own_word.then_some("")) else {
             break;
@@ -342,7 +374,9 @@ pub fn generate(downloaded: &Downloaded, makes: &[MakeSpec], fixes: &[Fix]) -> G
                 continue;
             }
             let slug: String = match SourceKind::from_key(source_key) {
-                Some(SourceKind::CarSensor) => model.alt_name.clone().unwrap_or_else(|| model.id.clone()),
+                Some(SourceKind::CarSensor) => {
+                    model.alt_name.clone().unwrap_or_else(|| model.id.clone())
+                }
                 _ => model.id.clone(),
             };
             let group = join_key(&slug, &make.id);
@@ -402,8 +436,12 @@ pub fn generate(downloaded: &Downloaded, makes: &[MakeSpec], fixes: &[Fix]) -> G
                 .map(|(key, model)| (key.clone(), model.id.clone()))
                 .collect();
             // Yahoo! is searched by keyword: the model's Japanese name.
-            if let Some(japanese) = carsensor.and_then(|model| (!model.name.is_empty()).then(|| model.name.clone())) {
-                source_ids.entry(SourceKind::YahooAuctions.key().to_string()).or_insert(japanese);
+            if let Some(japanese) =
+                carsensor.and_then(|model| (!model.name.is_empty()).then(|| model.name.clone()))
+            {
+                source_ids
+                    .entry(SourceKind::YahooAuctions.key().to_string())
+                    .or_insert(japanese);
             }
             if let Some(fix) = fix {
                 for (key, id) in &fix.ids {
@@ -417,7 +455,10 @@ pub fn generate(downloaded: &Downloaded, makes: &[MakeSpec], fixes: &[Fix]) -> G
                     crate::catalog::display_from_upper(&model.name),
                 ),
                 (None, Some(model), _) => {
-                    let slug = model.alt_name.clone().unwrap_or_else(|| model.id.to_lowercase());
+                    let slug = model
+                        .alt_name
+                        .clone()
+                        .unwrap_or_else(|| model.id.to_lowercase());
                     (
                         slug.replace('-', "_"),
                         crate::catalog::display_from_upper(&slug.replace('_', " ").to_uppercase()),
@@ -436,12 +477,14 @@ pub fn generate(downloaded: &Downloaded, makes: &[MakeSpec], fixes: &[Fix]) -> G
 
             if members.len() == 1 {
                 let (key, model) = members.iter().next().expect("one member");
-                let site = SourceKind::from_key(key).map_or_else(|| key.clone(), |kind| kind.to_string());
+                let site =
+                    SourceKind::from_key(key).map_or_else(|| key.clone(), |kind| kind.to_string());
                 let name = model.alt_name.as_deref().unwrap_or(&model.id);
-                out.single_site.push(format!("{} {} ({})", make.name, name, site));
+                out.single_site
+                    .push(format!("{} {} ({})", make.name, name, site));
             }
         }
-        models.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        models.sort_by_key(|a| a.name.to_lowercase());
         // Two groups can end up with the same identifier when sites split a
         // model differently; keep both searchable by telling them apart.
         let mut seen = std::collections::HashSet::new();
@@ -454,7 +497,8 @@ pub fn generate(downloaded: &Downloaded, makes: &[MakeSpec], fixes: &[Fix]) -> G
                 attempt += 1;
             }
             if candidate != base {
-                out.renamed.push(format!("{} `{}` became `{}`", make.name, base, candidate));
+                out.renamed
+                    .push(format!("{} `{}` became `{}`", make.name, base, candidate));
             }
             model.id = candidate;
         }
@@ -481,8 +525,16 @@ fn normalize_id(id: &str) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    let collapsed = cleaned.split('_').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("_");
-    collapsed.is_empty().then(|| "model".to_string()).unwrap_or(collapsed)
+    let collapsed = cleaned
+        .split('_')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("_");
+    if collapsed.is_empty() {
+        "model".to_string()
+    } else {
+        collapsed
+    }
 }
 
 /// Writes the catalogue in the TOML form the bot loads.
@@ -535,10 +587,17 @@ pub fn to_toml(generated: &Generated) -> String {
     out
 }
 
-/// A hand-built download, for tests of the joining logic. Each tuple is
+/// A hand-built download, for tests of the joining logic. Each row is
 /// (make id, site key, [(site id, site name, alternative name, count)]).
+pub type DownloadedRow<'a> = (
+    &'a str,
+    &'a str,
+    &'a [(&'a str, &'a str, Option<&'a str>, Option<u32>)],
+);
+
+/// A hand-built download, for tests of the joining logic.
 #[must_use]
-pub fn downloaded_from(map: &[(&str, &str, &[(&str, &str, Option<&str>, Option<u32>)])]) -> Downloaded {
+pub fn downloaded_from(map: &[DownloadedRow<'_>]) -> Downloaded {
     let mut downloaded = Downloaded::default();
     for (make, source_key, models) in map {
         let list: Vec<SiteModel> = models
@@ -547,7 +606,7 @@ pub fn downloaded_from(map: &[(&str, &str, &[(&str, &str, Option<&str>, Option<u
                 id: (*id).to_string(),
                 name: (*name).to_string(),
                 alt_name: alt.map(|alt| alt.to_string()),
-                count: (*count).map(u32::from),
+                count: (*count),
             })
             .collect();
         downloaded
@@ -564,15 +623,21 @@ mod tests {
     use super::*;
 
     fn makes() -> Vec<MakeSpec> {
-        read_catalog_files(include_str!("../catalog/makes.toml"), include_str!("../catalog/overrides.toml"))
-            .expect("catalog files")
-            .0
+        read_catalog_files(
+            include_str!("../catalog/makes.toml"),
+            include_str!("../catalog/overrides.toml"),
+        )
+        .expect("catalog files")
+        .0
     }
 
     fn fixes() -> Vec<Fix> {
-        read_catalog_files(include_str!("../catalog/makes.toml"), include_str!("../catalog/overrides.toml"))
-            .expect("catalog files")
-            .1
+        read_catalog_files(
+            include_str!("../catalog/makes.toml"),
+            include_str!("../catalog/overrides.toml"),
+        )
+        .expect("catalog files")
+        .1
     }
 
     #[test]
@@ -583,23 +648,54 @@ mod tests {
 
     #[test]
     fn join_keys_ignore_spelling_differences_that_are_not_real() {
-        assert_eq!(join_key("LAND_CRUISER_70", "toyota"), join_key("land-cruiser-70", "toyota"));
+        assert_eq!(
+            join_key("LAND_CRUISER_70", "toyota"),
+            join_key("land-cruiser-70", "toyota")
+        );
         assert_eq!(join_key("MARK_II", "toyota"), join_key("mark2", "toyota"));
-        assert_eq!(join_key("MARKII_BLIT", "toyota"), join_key("mark-ii-blit", "toyota"));
+        assert_eq!(
+            join_key("MARKII_BLIT", "toyota"),
+            join_key("mark-ii-blit", "toyota")
+        );
         assert_eq!(join_key("C-HR", "toyota"), join_key("c_hr", "toyota"));
-        assert_eq!(join_key("DELICA_D:5", "mitsubishi"), join_key("delica_d_5", "mitsubishi"));
-        assert_eq!(join_key("MIDGET_II", "daihatsu"), join_key("midgetii", "daihatsu"));
-        assert_eq!(join_key("CEDRIC_WAGON", "nissan"), join_key("cedric_wgn", "nissan"));
-        assert_eq!(join_key("DELICA_TRUCK", "mitsubishi"), join_key("delica_track", "mitsubishi"));
-        assert_ne!(join_key("LAND_CRUISER_70", "toyota"), join_key("LAND_CRUISER_80", "toyota"));
+        assert_eq!(
+            join_key("DELICA_D:5", "mitsubishi"),
+            join_key("delica_d_5", "mitsubishi")
+        );
+        assert_eq!(
+            join_key("MIDGET_II", "daihatsu"),
+            join_key("midgetii", "daihatsu")
+        );
+        assert_eq!(
+            join_key("CEDRIC_WAGON", "nissan"),
+            join_key("cedric_wgn", "nissan")
+        );
+        assert_eq!(
+            join_key("DELICA_TRUCK", "mitsubishi"),
+            join_key("delica_track", "mitsubishi")
+        );
+        assert_ne!(
+            join_key("LAND_CRUISER_70", "toyota"),
+            join_key("LAND_CRUISER_80", "toyota")
+        );
     }
 
     #[test]
     fn join_keys_drop_the_makes_own_name_in_front_of_the_model() {
         assert_eq!(join_key("lexus_rx", "lexus"), join_key("RX", "lexus"));
-        assert_eq!(join_key("mercedes-benz-c-class", "mercedes-benz"), join_key("C_CLASS", "mercedes-benz"));
-        assert_eq!(join_key("mazda6-sedan", "mazda"), join_key("mazda6_sedan", "mazda"));
-        assert_eq!(join_key("lexus", "lexus"), "lexus", "a model with the make's name alone keeps it");
+        assert_eq!(
+            join_key("mercedes-benz-c-class", "mercedes-benz"),
+            join_key("C_CLASS", "mercedes-benz")
+        );
+        assert_eq!(
+            join_key("mazda6-sedan", "mazda"),
+            join_key("mazda6_sedan", "mazda")
+        );
+        assert_eq!(
+            join_key("lexus", "lexus"),
+            "lexus",
+            "a model with the make's name alone keeps it"
+        );
     }
 
     #[test]
@@ -620,11 +716,23 @@ mod tests {
     fn models_listed_by_every_site_become_one_entry_searched_everywhere() {
         let downloaded = downloaded_from(&[
             ("toyota", "goo_net", &[("SUPRA", "SUPRA", None, Some(127))]),
-            ("toyota", "car_sensor", &[("S086", "スープラ", Some("supra"), Some(210))]),
-            ("toyota", "car_from_japan", &[("supra", "Supra", None, Some(135))]),
+            (
+                "toyota",
+                "car_sensor",
+                &[("S086", "スープラ", Some("supra"), Some(210))],
+            ),
+            (
+                "toyota",
+                "car_from_japan",
+                &[("supra", "Supra", None, Some(135))],
+            ),
         ]);
         let generated = generate(&downloaded, &makes(), &fixes());
-        let (make, models) = generated.makes.iter().find(|(make, _)| make.id == "toyota").expect("toyota");
+        let (make, models) = generated
+            .makes
+            .iter()
+            .find(|(make, _)| make.id == "toyota")
+            .expect("toyota");
         assert_eq!(make.name, "Toyota");
         assert_eq!(models.len(), 1);
         let supra = &models[0];
@@ -640,52 +748,125 @@ mod tests {
     #[test]
     fn a_model_one_site_spells_differently_stays_separate_until_an_override_joins_it() {
         let downloaded = downloaded_from(&[
-            ("nissan", "goo_net", &[("SKYLINE_STATION_WAGON", "SKYLINE STATION WAGON", None, None), ("SILVIA", "SILVIA", None, None)]),
-            ("nissan", "car_sensor", &[("S117", "スカイラインワゴン", Some("skyline_wagon"), None), ("S051", "シルビア", Some("silvia"), None)]),
+            (
+                "nissan",
+                "goo_net",
+                &[
+                    ("SKYLINE_STATION_WAGON", "SKYLINE STATION WAGON", None, None),
+                    ("SILVIA", "SILVIA", None, None),
+                ],
+            ),
+            (
+                "nissan",
+                "car_sensor",
+                &[
+                    ("S117", "スカイラインワゴン", Some("skyline_wagon"), None),
+                    ("S051", "シルビア", Some("silvia"), None),
+                ],
+            ),
         ]);
         let generated = generate(&downloaded, &makes(), &[]);
-        let models = &generated.makes.iter().find(|(make, _)| make.id == "nissan").unwrap().1;
+        let models = &generated
+            .makes
+            .iter()
+            .find(|(make, _)| make.id == "nissan")
+            .unwrap()
+            .1;
         // Without the override, the wagon is two entries; a model every site spells the same is one.
-        assert_eq!(models.iter().filter(|model| model.id.contains("skyline")).count(), 2);
-        assert!(models.iter().any(|model| model.id == "silvia" && model.source_ids.contains_key("goo_net") && model.source_ids.contains_key("car_sensor")));
+        assert_eq!(
+            models
+                .iter()
+                .filter(|model| model.id.contains("skyline"))
+                .count(),
+            2
+        );
+        assert!(models.iter().any(|model| model.id == "silvia"
+            && model.source_ids.contains_key("goo_net")
+            && model.source_ids.contains_key("car_sensor")));
 
         let generated = generate(&downloaded, &makes(), &fixes());
-        let models = &generated.makes.iter().find(|(make, _)| make.id == "nissan").unwrap().1;
-        let wagon = models.iter().find(|model| model.name == "Skyline Wagon").expect("joined");
+        let models = &generated
+            .makes
+            .iter()
+            .find(|(make, _)| make.id == "nissan")
+            .unwrap()
+            .1;
+        let wagon = models
+            .iter()
+            .find(|model| model.name == "Skyline Wagon")
+            .expect("joined");
         assert_eq!(wagon.source_ids["goo_net"], "SKYLINE_STATION_WAGON");
         assert_eq!(wagon.source_ids["car_sensor"], "S117");
-        assert_eq!(models.iter().filter(|model| model.id.contains("skyline")).count(), 1, "the separate spelling is gone");
+        assert_eq!(
+            models
+                .iter()
+                .filter(|model| model.id.contains("skyline"))
+                .count(),
+            1,
+            "the separate spelling is gone"
+        );
     }
 
     #[test]
     fn hidden_models_are_left_out() {
-        let downloaded = downloaded_from(&[
-            ("toyota", "goo_net", &[("TOYOTA_OTHER", "OTHER", None, None), ("SUPRA", "SUPRA", None, None)]),
-        ]);
+        let downloaded = downloaded_from(&[(
+            "toyota",
+            "goo_net",
+            &[
+                ("TOYOTA_OTHER", "OTHER", None, None),
+                ("SUPRA", "SUPRA", None, None),
+            ],
+        )]);
         let generated = generate(&downloaded, &makes(), &fixes());
-        let models = &generated.makes.iter().find(|(make, _)| make.id == "toyota").unwrap().1;
+        let models = &generated
+            .makes
+            .iter()
+            .find(|(make, _)| make.id == "toyota")
+            .unwrap()
+            .1;
         assert_eq!(models.len(), 1);
         assert_eq!(models[0].id, "supra");
     }
 
     #[test]
     fn overrides_that_match_nothing_are_reported() {
-        let downloaded = downloaded_from(&[("toyota", "goo_net", &[("SUPRA", "SUPRA", None, None)])]);
+        let downloaded =
+            downloaded_from(&[("toyota", "goo_net", &[("SUPRA", "SUPRA", None, None)])]);
         let generated = generate(&downloaded, &makes(), &fixes());
         assert!(!generated.unmatched_fixes.is_empty());
-        assert!(generated.unmatched_fixes.iter().any(|text| text.contains("MARK_II")));
+        assert!(
+            generated
+                .unmatched_fixes
+                .iter()
+                .any(|text| text.contains("MARK_II"))
+        );
     }
 
     #[test]
     fn the_written_catalogue_loads_back_and_makes_are_in_name_order() {
         let downloaded = downloaded_from(&[
-            ("nissan", "goo_net", &[("SKYLINE", "SKYLINE", None, None), ("FAIRLADY_Z", "FAIRLADY Z", None, None)]),
-            ("toyota", "car_from_japan", &[("supra", "Supra", None, None)]),
+            (
+                "nissan",
+                "goo_net",
+                &[
+                    ("SKYLINE", "SKYLINE", None, None),
+                    ("FAIRLADY_Z", "FAIRLADY Z", None, None),
+                ],
+            ),
+            (
+                "toyota",
+                "car_from_japan",
+                &[("supra", "Supra", None, None)],
+            ),
         ]);
         let generated = generate(&downloaded, &makes(), &[]);
         let text = to_toml(&generated);
         let catalog = crate::catalog::Catalog::from_toml(&text).expect("valid catalogue");
-        let names: Vec<&str> = catalog.makes().iter().map(|make| make.name.as_str()).collect();
+        let names: Vec<&str> = catalog
+            .makes()
+            .iter()
+            .map(|make| make.name.as_str())
+            .collect();
         assert_eq!(names, ["Nissan", "Toyota"]);
         let (_, supra) = catalog.model("toyota", "supra").expect("supra");
         assert_eq!(supra.name, "Supra");
@@ -704,7 +885,8 @@ mod tests {
 
     #[test]
     fn bad_catalog_files_are_rejected_with_a_reason() {
-        let error = read_catalog_files("[[make]]\nid = \"a\"\nname = \"A\"\n", "").expect_err("no ids");
+        let error =
+            read_catalog_files("[[make]]\nid = \"a\"\nname = \"A\"\n", "").expect_err("no ids");
         assert!(error.contains("no site identifiers"), "{error}");
         let error = read_catalog_files(
             "[[make]]\nid = \"a\"\nname = \"A\"\nids = { goo_net = \"A\" }\n",

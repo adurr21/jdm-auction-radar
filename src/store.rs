@@ -8,8 +8,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::Row;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 use crate::domain::SourceKind;
 
@@ -129,9 +129,15 @@ impl Store {
     /// Returns an error when the folder or database cannot be created, or a
     /// migration fails.
     pub async fn open(path: &Path) -> Result<Self, StoreError> {
-        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
             std::fs::create_dir_all(parent).map_err(|err| {
-                StoreError::new("creating the data folder", format!("{}: {err}", parent.display()))
+                StoreError::new(
+                    "creating the data folder",
+                    format!("{}: {err}", parent.display()),
+                )
             })?;
         }
         let options = SqliteConnectOptions::new()
@@ -192,8 +198,16 @@ impl Store {
             },
             |row| GuildSettings {
                 guild_id,
-                alert_channel_id: row.try_get::<Option<i64>, _>(0).ok().flatten().and_then(desnowflake),
-                default_role_id: row.try_get::<Option<i64>, _>(1).ok().flatten().and_then(desnowflake),
+                alert_channel_id: row
+                    .try_get::<Option<i64>, _>(0)
+                    .ok()
+                    .flatten()
+                    .and_then(desnowflake),
+                default_role_id: row
+                    .try_get::<Option<i64>, _>(1)
+                    .ok()
+                    .flatten()
+                    .and_then(desnowflake),
                 default_message: row.try_get::<Option<String>, _>(2).ok().flatten(),
             },
         ))
@@ -213,7 +227,9 @@ impl Store {
         let value: Option<SettingValue> = match setting {
             GuildSetting::AlertChannel(id) => id.map(SettingValue::Id),
             GuildSetting::DefaultRole(id) => id.map(SettingValue::Id),
-            GuildSetting::DefaultMessage(text) => text.map(|text| SettingValue::Text(text.to_string())),
+            GuildSetting::DefaultMessage(text) => {
+                text.map(|text| SettingValue::Text(text.to_string()))
+            }
         };
         let mut connection = self
             .pool
@@ -295,12 +311,14 @@ impl Store {
                 .await
                 .map_err(|err| StoreError::new("saving the watch", err))?;
             // A watch belongs to a server, so make sure the server has a row.
-            sqlx::query("INSERT OR IGNORE INTO guild_settings (guild_id, updated_at) VALUES (?, ?)")
-                .bind(snowflake(draft.guild_id))
-                .bind(now.timestamp())
-                .execute(&mut *connection)
-                .await
-                .map_err(|err| StoreError::new("saving the watch", err))?;
+            sqlx::query(
+                "INSERT OR IGNORE INTO guild_settings (guild_id, updated_at) VALUES (?, ?)",
+            )
+            .bind(snowflake(draft.guild_id))
+            .bind(now.timestamp())
+            .execute(&mut *connection)
+            .await
+            .map_err(|err| StoreError::new("saving the watch", err))?;
             let row = sqlx::query(
                 "INSERT INTO watches (guild_id, make_id, make_name, model_id, model_name, role_id, message,
                                       min_year, max_year, max_price_jpy, max_mileage_km, enabled, created_by, created_at)
@@ -390,7 +408,12 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error when the database cannot be written.
-    pub async fn set_watch_enabled(&self, id: i64, guild_id: u64, enabled: bool) -> Result<bool, StoreError> {
+    pub async fn set_watch_enabled(
+        &self,
+        id: i64,
+        guild_id: u64,
+        enabled: bool,
+    ) -> Result<bool, StoreError> {
         let result = sqlx::query("UPDATE watches SET enabled = ? WHERE id = ? AND guild_id = ?")
             .bind(enabled)
             .bind(id)
@@ -424,7 +447,12 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error when the database cannot be written.
-    pub async fn set_watch_filters(&self, id: i64, guild_id: u64, filters: &Filters) -> Result<bool, StoreError> {
+    pub async fn set_watch_filters(
+        &self,
+        id: i64,
+        guild_id: u64,
+        filters: &Filters,
+    ) -> Result<bool, StoreError> {
         let result = sqlx::query(
             "UPDATE watches SET min_year = ?, max_year = ?, max_price_jpy = ?, max_mileage_km = ? WHERE id = ? AND guild_id = ?",
         )
@@ -445,14 +473,20 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error when the database cannot be written.
-    pub async fn record_matches(&self, watch_ids: &[i64], at: DateTime<Utc>) -> Result<(), StoreError> {
+    pub async fn record_matches(
+        &self,
+        watch_ids: &[i64],
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
         for id in watch_ids {
-            sqlx::query("UPDATE watches SET last_match_at = ?, match_count = match_count + 1 WHERE id = ?")
-                .bind(at.timestamp())
-                .bind(id)
-                .execute(&self.pool)
-                .await
-                .map_err(|err| StoreError::new("recording a match", err))?;
+            sqlx::query(
+                "UPDATE watches SET last_match_at = ?, match_count = match_count + 1 WHERE id = ?",
+            )
+            .bind(at.timestamp())
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(|err| StoreError::new("recording a match", err))?;
         }
         Ok(())
     }
@@ -522,7 +556,11 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error when the database cannot be written.
-    pub async fn mark_search_seeded(&self, query_key: &str, now: DateTime<Utc>) -> Result<(), StoreError> {
+    pub async fn mark_search_seeded(
+        &self,
+        query_key: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
         sqlx::query("INSERT OR IGNORE INTO query_seeds (query_key, seeded_at) VALUES (?, ?)")
             .bind(query_key)
             .bind(now.timestamp())
@@ -537,9 +575,19 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error when the database cannot be written.
-    pub async fn record_scan(&self, source: SourceKind, outcome: &ScanOutcome, at: DateTime<Utc>) -> Result<(), StoreError> {
+    pub async fn record_scan(
+        &self,
+        source: SourceKind,
+        outcome: &ScanOutcome,
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
         let (stamp, error, listings, failed) = match outcome {
-            ScanOutcome::Success { listings } => (Some(at.timestamp()), None, Some(i64::from(*listings)), 0_i64),
+            ScanOutcome::Success { listings } => (
+                Some(at.timestamp()),
+                None,
+                Some(i64::from(*listings)),
+                0_i64,
+            ),
             ScanOutcome::Failure { error } => (None, Some(error.as_str()), None, 1_i64),
         };
         // The inserted row holds 0 or 1 failures; on a later visit the stored
@@ -582,7 +630,9 @@ impl Store {
         .map_err(|err| StoreError::new("reading site health", err))?;
         let mut health = Vec::new();
         for row in rows {
-            let Some(source) = SourceKind::from_key(&row.try_get::<String, _>(0).unwrap_or_default()) else {
+            let Some(source) =
+                SourceKind::from_key(&row.try_get::<String, _>(0).unwrap_or_default())
+            else {
                 continue;
             };
             let stamp = |index: usize| -> Option<DateTime<Utc>> {
@@ -597,7 +647,11 @@ impl Store {
                 last_success_at: stamp(2),
                 consecutive_failures: row.try_get::<i64, _>(3).unwrap_or(0).max(0) as u32,
                 last_error: row.try_get::<Option<String>, _>(4).ok().flatten(),
-                last_listing_count: row.try_get::<Option<i64>, _>(5).ok().flatten().and_then(|n| u32::try_from(n).ok()),
+                last_listing_count: row
+                    .try_get::<Option<i64>, _>(5)
+                    .ok()
+                    .flatten()
+                    .and_then(|n| u32::try_from(n).ok()),
             });
         }
         Ok(health)
@@ -651,10 +705,14 @@ fn watch_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<Watch, StoreError> {
         enabled: row
             .try_get::<bool, _>("enabled")
             .map_err(|err| StoreError::new("reading a watch", err))?,
-        created_by: read("created_by")?.and_then(desnowflake).unwrap_or_default(),
+        created_by: read("created_by")?
+            .and_then(desnowflake)
+            .unwrap_or_default(),
         created_at: stamp("created_at")?.unwrap_or_else(Utc::now),
         last_match_at: stamp("last_match_at")?,
-        match_count: read("match_count")?.and_then(|n| u32::try_from(n).ok()).unwrap_or_default(),
+        match_count: read("match_count")?
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -692,22 +750,45 @@ mod tests {
     async fn a_server_starts_with_default_settings_and_keeps_what_is_set() {
         let store = store().await;
         let settings = store.guild_settings(1).await.expect("settings");
-        assert_eq!(settings, GuildSettings { guild_id: 1, alert_channel_id: None, default_role_id: None, default_message: None });
+        assert_eq!(
+            settings,
+            GuildSettings {
+                guild_id: 1,
+                alert_channel_id: None,
+                default_role_id: None,
+                default_message: None
+            }
+        );
 
-        store.set_guild_setting(1, GuildSetting::AlertChannel(Some(111))).await.unwrap();
-        store.set_guild_setting(1, GuildSetting::DefaultRole(Some(222))).await.unwrap();
-        store.set_guild_setting(1, GuildSetting::DefaultMessage(Some("Look!"))).await.unwrap();
+        store
+            .set_guild_setting(1, GuildSetting::AlertChannel(Some(111)))
+            .await
+            .unwrap();
+        store
+            .set_guild_setting(1, GuildSetting::DefaultRole(Some(222)))
+            .await
+            .unwrap();
+        store
+            .set_guild_setting(1, GuildSetting::DefaultMessage(Some("Look!")))
+            .await
+            .unwrap();
         let settings = store.guild_settings(1).await.expect("settings");
         assert_eq!(settings.alert_channel_id, Some(111));
         assert_eq!(settings.default_role_id, Some(222));
         assert_eq!(settings.default_message.as_deref(), Some("Look!"));
 
         // Clearing one setting leaves the others alone; other servers are untouched.
-        store.set_guild_setting(1, GuildSetting::DefaultRole(None)).await.unwrap();
+        store
+            .set_guild_setting(1, GuildSetting::DefaultRole(None))
+            .await
+            .unwrap();
         let settings = store.guild_settings(1).await.expect("settings");
         assert_eq!(settings.default_role_id, None);
         assert_eq!(settings.alert_channel_id, Some(111));
-        assert_eq!(store.guild_settings(2).await.unwrap().alert_channel_id, None);
+        assert_eq!(
+            store.guild_settings(2).await.unwrap().alert_channel_id,
+            None
+        );
     }
 
     #[tokio::test]
@@ -716,7 +797,12 @@ mod tests {
         let mut new = draft(1, "toyota", "supra");
         new.role_id = Some(99);
         new.message = Some("Supra time".into());
-        new.filters = Filters { min_year: Some(1993), max_year: Some(2002), max_price_jpy: Some(3_000_000), max_mileage_km: Some(100_000) };
+        new.filters = Filters {
+            min_year: Some(1993),
+            max_year: Some(2002),
+            max_price_jpy: Some(3_000_000),
+            max_mileage_km: Some(100_000),
+        };
         let watch = store.create_watch(&new).await.expect("saved");
         assert_eq!(watch.id, 1);
         assert!(watch.enabled);
@@ -726,24 +812,50 @@ mod tests {
         assert_eq!(watch.filters.min_year, Some(1993));
         assert_eq!(watch.match_count, 0);
 
-        let second = store.create_watch(&draft(1, "nissan", "skyline")).await.expect("saved");
-        let other_server = store.create_watch(&draft(2, "mazda", "rx-7")).await.expect("saved");
-        let mine: Vec<i64> = store.watches_for_guild(1).await.unwrap().into_iter().map(|watch| watch.id).collect();
+        let second = store
+            .create_watch(&draft(1, "nissan", "skyline"))
+            .await
+            .expect("saved");
+        let other_server = store
+            .create_watch(&draft(2, "mazda", "rx-7"))
+            .await
+            .expect("saved");
+        let mine: Vec<i64> = store
+            .watches_for_guild(1)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|watch| watch.id)
+            .collect();
         assert_eq!(mine, [watch.id, second.id]);
 
         assert!(store.set_watch_enabled(second.id, 1, false).await.unwrap());
-        assert!(!store.set_watch_enabled(second.id, 2, true).await.unwrap(), "another server cannot change it");
+        assert!(
+            !store.set_watch_enabled(second.id, 2, true).await.unwrap(),
+            "another server cannot change it"
+        );
         assert_eq!(store.enabled_watches().await.unwrap().len(), 2);
 
-        store.record_matches(&[watch.id, watch.id], Utc::now()).await.unwrap();
+        store
+            .record_matches(&[watch.id, watch.id], Utc::now())
+            .await
+            .unwrap();
         let watch = store.watch(watch.id).await.unwrap().unwrap();
         assert_eq!(watch.match_count, 2);
         assert!(watch.last_match_at.is_some());
 
         // Limits can be replaced later; a watch of another server cannot be changed.
-        let strict = Filters { max_price_jpy: Some(1), ..Filters::default() };
+        let strict = Filters {
+            max_price_jpy: Some(1),
+            ..Filters::default()
+        };
         assert!(store.set_watch_filters(watch.id, 1, &strict).await.unwrap());
-        assert!(!store.set_watch_filters(second.id, 2, &strict).await.unwrap());
+        assert!(
+            !store
+                .set_watch_filters(second.id, 2, &strict)
+                .await
+                .unwrap()
+        );
         let watch = store.watch(watch.id).await.unwrap().unwrap();
         assert_eq!(watch.filters, strict, "limits left out are cleared");
 
@@ -773,7 +885,10 @@ mod tests {
             .unwrap();
         assert_eq!(other, ["a"]);
 
-        let pruned = store.prune_seen_listings(now + chrono::Duration::days(1)).await.unwrap();
+        let pruned = store
+            .prune_seen_listings(now + chrono::Duration::days(1))
+            .await
+            .unwrap();
         assert_eq!(pruned, 4);
         let again = store
             .remember_listings(SourceKind::CarSensor, &["a".into()], now)
@@ -786,8 +901,14 @@ mod tests {
     async fn searches_are_marked_as_run_once() {
         let store = store().await;
         assert!(!store.is_search_seeded("car_sensor|TO|S086").await.unwrap());
-        store.mark_search_seeded("car_sensor|TO|S086", Utc::now()).await.unwrap();
-        store.mark_search_seeded("car_sensor|TO|S086", Utc::now()).await.unwrap();
+        store
+            .mark_search_seeded("car_sensor|TO|S086", Utc::now())
+            .await
+            .unwrap();
+        store
+            .mark_search_seeded("car_sensor|TO|S086", Utc::now())
+            .await
+            .unwrap();
         assert!(store.is_search_seeded("car_sensor|TO|S086").await.unwrap());
         assert!(!store.is_search_seeded("car_sensor|TO|S087").await.unwrap());
     }
@@ -798,11 +919,23 @@ mod tests {
         assert!(store.source_health().await.unwrap().is_empty());
 
         store
-            .record_scan(SourceKind::GooNet, &ScanOutcome::Failure { error: "blocked".into() }, Utc::now())
+            .record_scan(
+                SourceKind::GooNet,
+                &ScanOutcome::Failure {
+                    error: "blocked".into(),
+                },
+                Utc::now(),
+            )
             .await
             .unwrap();
         store
-            .record_scan(SourceKind::GooNet, &ScanOutcome::Failure { error: "blocked again".into() }, Utc::now())
+            .record_scan(
+                SourceKind::GooNet,
+                &ScanOutcome::Failure {
+                    error: "blocked again".into(),
+                },
+                Utc::now(),
+            )
             .await
             .unwrap();
         let health = &store.source_health().await.unwrap()[0];
@@ -812,7 +945,11 @@ mod tests {
         assert_eq!(health.last_success_at, None);
 
         store
-            .record_scan(SourceKind::GooNet, &ScanOutcome::Success { listings: 20 }, Utc::now())
+            .record_scan(
+                SourceKind::GooNet,
+                &ScanOutcome::Success { listings: 20 },
+                Utc::now(),
+            )
             .await
             .unwrap();
         let health = &store.source_health().await.unwrap()[0];
@@ -828,7 +965,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("dir").join("radar.db");
         let store = Store::open(&path).await.expect("database");
-        store.create_watch(&draft(1, "toyota", "supra")).await.unwrap();
+        store
+            .create_watch(&draft(1, "toyota", "supra"))
+            .await
+            .unwrap();
         assert!(path.exists());
         // Reopening brings nothing to migrate and keeps the data.
         let reopened = Store::open(&path).await.expect("database again");
@@ -840,7 +980,10 @@ mod tests {
         let store = store().await;
         let guild = 1_234_567_890_123_456_789_u64;
         let channel = 999_999_999_999_999_999_u64;
-        store.set_guild_setting(guild, GuildSetting::AlertChannel(Some(channel))).await.unwrap();
+        store
+            .set_guild_setting(guild, GuildSetting::AlertChannel(Some(channel)))
+            .await
+            .unwrap();
         let mut new = draft(guild, "toyota", "supra");
         new.role_id = Some(777_777_777_777_777_777);
         let watch = store.create_watch(&new).await.unwrap();

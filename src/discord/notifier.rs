@@ -6,7 +6,7 @@ use std::time::Duration;
 use serenity::http::{Http, HttpError};
 use serenity::model::id::ChannelId;
 
-use crate::alert::{message, Alert};
+use crate::alert::{Alert, message};
 use crate::scanner::{MessagePacer, Notifier, SendError};
 
 /// Sends alert messages through Discord's API.
@@ -95,7 +95,10 @@ mod tests {
             model: None,
             year: Some(1998),
             mileage_km: Some(50_000),
-            price: Some(Price { amount: 3_000_000, currency: Currency::Jpy }),
+            price: Some(Price {
+                amount: 3_000_000,
+                currency: Currency::Jpy,
+            }),
             grade: None,
             ends_at: None,
             listed_at: None,
@@ -106,7 +109,12 @@ mod tests {
     }
 
     fn alert() -> Alert {
-        let settings = GuildSettings { guild_id: 1, alert_channel_id: Some(500), default_role_id: Some(42), default_message: None };
+        let settings = GuildSettings {
+            guild_id: 1,
+            alert_channel_id: Some(500),
+            default_role_id: Some(42),
+            default_message: None,
+        };
         crate::alert::build(&watch(), &settings, &listing()).expect("alert")
     }
 
@@ -148,10 +156,19 @@ mod tests {
             "unexpected path {}",
             request.url.path()
         );
-        assert_eq!(request.headers.get("authorization").unwrap(), "Bot test-token");
+        assert_eq!(
+            request.headers.get("authorization").unwrap(),
+            "Bot test-token"
+        );
         let body: serde_json::Value = request.body_json().expect("json");
-        assert_eq!(body["content"], "<@&42> New Toyota Supra listed on CARSENSOR!");
-        assert_eq!(body["allowed_mentions"], serde_json::json!({ "parse": [], "roles": ["42"], "users": [] }));
+        assert_eq!(
+            body["content"],
+            "<@&42> New Toyota Supra listed on CARSENSOR!"
+        );
+        assert_eq!(
+            body["allowed_mentions"],
+            serde_json::json!({ "parse": [], "roles": ["42"], "users": [] })
+        );
         assert_eq!(body["embeds"][0]["title"], "Toyota Supra · 1998");
         assert_eq!(
             body["components"][0]["components"][0]["url"],
@@ -162,10 +179,21 @@ mod tests {
     #[tokio::test]
     async fn forbidden_and_missing_channels_are_told_apart_from_other_failures() {
         let (_, notifier) = discord(403).await;
-        assert!(matches!(notifier.post(&alert()).await, Err(SendError::ChannelUnavailable)));
+        assert!(matches!(
+            notifier.post(&alert()).await,
+            Err(SendError::ChannelUnavailable)
+        ));
         let (_, notifier) = discord(404).await;
-        assert!(matches!(notifier.post(&alert()).await, Err(SendError::ChannelUnavailable)));
-        let (_, notifier) = discord(500).await;
-        assert!(matches!(notifier.post(&alert()).await, Err(SendError::Other(_))));
+        assert!(matches!(
+            notifier.post(&alert()).await,
+            Err(SendError::ChannelUnavailable)
+        ));
+        let (server, notifier) = discord(500).await;
+        let outcome = notifier.post(&alert()).await;
+        assert!(
+            matches!(outcome, Err(SendError::Other(_))),
+            "a server error is reported as a failure to deliver (outcome {outcome:?}; requests seen: {:?})",
+            server.received_requests().await.unwrap_or_default()
+        );
     }
 }

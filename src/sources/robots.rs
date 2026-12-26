@@ -141,11 +141,7 @@ impl Robots {
                 }
             }
         }
-        let chosen = if selected.is_empty() {
-            star
-        } else {
-            selected
-        };
+        let chosen = if selected.is_empty() { star } else { selected };
 
         let rules = chosen
             .iter()
@@ -172,7 +168,9 @@ impl Robots {
                     None => true,
                     Some(current) if rule.pattern.len() > current.pattern.len() => true,
                     // A disallow and an allow of equal length: the allow wins.
-                    Some(current) if rule.pattern.len() == current.pattern.len() => rule.allow && !current.allow,
+                    Some(current) if rule.pattern.len() == current.pattern.len() => {
+                        rule.allow && !current.allow
+                    }
                     Some(_) => false,
                 };
                 if better {
@@ -206,21 +204,36 @@ mod tests {
 
     #[test]
     fn an_empty_file_allows_everything() {
-        assert_eq!(check("", "radar", "https://example.com/a"), RobotsVerdict::Allowed);
+        assert_eq!(
+            check("", "radar", "https://example.com/a"),
+            RobotsVerdict::Allowed
+        );
     }
 
     #[test]
     fn the_star_group_applies_to_unlisted_crawlers() {
         let text = "User-agent: *\nDisallow: /private/\n";
-        assert_eq!(disallowed(text, "radar", "https://example.com/private/x"), "/private/");
-        assert_eq!(check(text, "radar", "https://example.com/private"), RobotsVerdict::Allowed);
-        assert_eq!(check(text, "radar", "https://example.com/public"), RobotsVerdict::Allowed);
+        assert_eq!(
+            disallowed(text, "radar", "https://example.com/private/x"),
+            "/private/"
+        );
+        assert_eq!(
+            check(text, "radar", "https://example.com/private"),
+            RobotsVerdict::Allowed
+        );
+        assert_eq!(
+            check(text, "radar", "https://example.com/public"),
+            RobotsVerdict::Allowed
+        );
     }
 
     #[test]
     fn a_named_group_overrides_the_star_group() {
         let text = "User-agent: *\nDisallow: /\n\nUser-agent: radar\nAllow: /\n";
-        assert_eq!(check(text, "jdm-radar/0.1", "https://example.com/anything"), RobotsVerdict::Allowed);
+        assert_eq!(
+            check(text, "jdm-radar/0.1", "https://example.com/anything"),
+            RobotsVerdict::Allowed
+        );
         disallowed(text, "other-bot", "https://example.com/anything");
     }
 
@@ -229,22 +242,37 @@ mod tests {
         let text = "User-agent: radar\nDisallow: /a\n\nUser-agent: radar\nDisallow: /b\nUser-agent: *\nDisallow: /\n";
         disallowed(text, "radar", "https://example.com/a");
         disallowed(text, "radar", "https://example.com/b");
-        assert_eq!(check(text, "radar", "https://example.com/c"), RobotsVerdict::Allowed);
+        assert_eq!(
+            check(text, "radar", "https://example.com/c"),
+            RobotsVerdict::Allowed
+        );
     }
 
     #[test]
     fn longest_rule_wins_and_allow_beats_disallow_on_a_tie() {
         let text = "User-agent: *\nDisallow: /p\nAllow: /p/my\nDisallow: /p/my\n";
-        assert_eq!(check(text, "bot", "https://example.com/other"), RobotsVerdict::Allowed);
+        assert_eq!(
+            check(text, "bot", "https://example.com/other"),
+            RobotsVerdict::Allowed
+        );
         disallowed(text, "bot", "https://example.com/p/x");
-        assert_eq!(check(text, "bot", "https://example.com/p/my"), RobotsVerdict::Allowed);
-        assert_eq!(check(text, "bot", "https://example.com/p/my/file"), RobotsVerdict::Allowed);
+        assert_eq!(
+            check(text, "bot", "https://example.com/p/my"),
+            RobotsVerdict::Allowed
+        );
+        assert_eq!(
+            check(text, "bot", "https://example.com/p/my/file"),
+            RobotsVerdict::Allowed
+        );
     }
 
     #[test]
     fn a_longer_disallow_beats_a_shorter_allow() {
         let text = "User-agent: *\nAllow: /\nDisallow: /private\n";
-        assert_eq!(check(text, "bot", "https://example.com/public"), RobotsVerdict::Allowed);
+        assert_eq!(
+            check(text, "bot", "https://example.com/public"),
+            RobotsVerdict::Allowed
+        );
         disallowed(text, "bot", "https://example.com/private/x");
     }
 
@@ -252,11 +280,17 @@ mod tests {
     fn rules_match_path_and_query_together() {
         // Examples from RFC 9309 section 2.2.2.
         let text = "User-agent: *\nDisallow: /foo/bar\nAllow: /foo/bar?baz=qux\n";
-        assert_eq!(check(text, "bot", "https://example.com/foo/bar?baz=qux"), RobotsVerdict::Allowed);
+        assert_eq!(
+            check(text, "bot", "https://example.com/foo/bar?baz=qux"),
+            RobotsVerdict::Allowed
+        );
         disallowed(text, "bot", "https://example.com/foo/bar?other=1");
         let text = "User-agent: *\nDisallow: /foo/bar?\n";
         disallowed(text, "bot", "https://example.com/foo/bar?baz=qux");
-        assert_eq!(check(text, "bot", "https://example.com/foo/bar"), RobotsVerdict::Allowed);
+        assert_eq!(
+            check(text, "bot", "https://example.com/foo/bar"),
+            RobotsVerdict::Allowed
+        );
     }
 
     #[test]
@@ -265,26 +299,53 @@ mod tests {
         let text = "User-agent: *\nDisallow: /php/\nDisallow: /*/php/\nDisallow: /usedcar/search.php\nDisallow: /car/\nDisallow: *_ga*\n";
         disallowed(text, "bot", "https://example.com/php/search/summary.php");
         disallowed(text, "bot", "https://example.com/en/php/search/x");
-        assert_eq!(check(text, "bot", "https://example.com/usedcars/TOYOTA/SUPRA/"), RobotsVerdict::Allowed);
-        disallowed(text, "bot", "https://example.com/usedcar/search.php?KW=supra");
-        assert_eq!(check(text, "bot", "https://example.com/usedcar/bTO/s086/index.html?SORT=19"), RobotsVerdict::Allowed);
+        assert_eq!(
+            check(text, "bot", "https://example.com/usedcars/TOYOTA/SUPRA/"),
+            RobotsVerdict::Allowed
+        );
+        disallowed(
+            text,
+            "bot",
+            "https://example.com/usedcar/search.php?KW=supra",
+        );
+        assert_eq!(
+            check(
+                text,
+                "bot",
+                "https://example.com/usedcar/bTO/s086/index.html?SORT=19"
+            ),
+            RobotsVerdict::Allowed
+        );
         disallowed(text, "bot", "https://example.com/car/");
         disallowed(text, "bot", "https://example.com/car/x");
-        assert_eq!(check(text, "bot", "https://example.com/car"), RobotsVerdict::Allowed);
+        assert_eq!(
+            check(text, "bot", "https://example.com/car"),
+            RobotsVerdict::Allowed
+        );
         disallowed(text, "bot", "https://example.com/usedcars/x/?_ga=1");
-        assert_eq!(check(text, "bot", "https://example.com/usedcars/x/"), RobotsVerdict::Allowed);
+        assert_eq!(
+            check(text, "bot", "https://example.com/usedcars/x/"),
+            RobotsVerdict::Allowed
+        );
     }
 
     #[test]
     fn comments_case_and_bad_lines_are_tolerated() {
-        let text = "# rules\nUSER-AGENT: *\nDisallow: /secret # hidden\nnot a rule\n\tAllow: /secret/ok\n";
+        let text =
+            "# rules\nUSER-AGENT: *\nDisallow: /secret # hidden\nnot a rule\n\tAllow: /secret/ok\n";
         disallowed(text, "bot", "https://example.com/secret/x");
-        assert_eq!(check(text, "bot", "https://example.com/secret/ok"), RobotsVerdict::Allowed);
+        assert_eq!(
+            check(text, "bot", "https://example.com/secret/ok"),
+            RobotsVerdict::Allowed
+        );
     }
 
     #[test]
     fn rules_before_any_user_agent_are_ignored() {
         let text = "Disallow: /\nUser-agent: *\nAllow: /\n";
-        assert_eq!(check(text, "bot", "https://example.com/"), RobotsVerdict::Allowed);
+        assert_eq!(
+            check(text, "bot", "https://example.com/"),
+            RobotsVerdict::Allowed
+        );
     }
 }

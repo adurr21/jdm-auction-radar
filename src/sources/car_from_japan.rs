@@ -52,7 +52,8 @@ impl Default for CarFromJapan {
     }
 }
 
-static VALID_KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9-]*$").expect("valid regex"));
+static VALID_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9-]*$").expect("valid regex"));
 static TOTAL_COUNT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("\"totalCount\":([0-9]+)").expect("valid regex"));
 static PUSH_START: &str = "self.__next_f.push(";
@@ -195,7 +196,14 @@ fn title_key(key: &str) -> String {
 
 /// Keys that carry no information when shown to a person.
 fn is_placeholder(value: &str) -> bool {
-    const PLACEHOLDERS: &[&str] = &["OTHER", "UNKNOWN", "NONE", "N/A", "NOT_SPECIFIED", "UNSPECIFIED"];
+    const PLACEHOLDERS: &[&str] = &[
+        "OTHER",
+        "UNKNOWN",
+        "NONE",
+        "N/A",
+        "NOT_SPECIFIED",
+        "UNSPECIFIED",
+    ];
     PLACEHOLDERS.contains(&value.to_ascii_uppercase().trim())
 }
 
@@ -281,18 +289,28 @@ impl super::Source for CarFromJapan {
                 .and_then(|filename| Selector::parse(&format!("img[src*=\"{filename}\"]")).ok())
                 .and_then(|selector| doc.select(&selector).next())
                 .and_then(|img| img.attr("src"))
-                .map(|src| if src.starts_with("//") { format!("https:{src}") } else { src.to_string() });
+                .map(|src| {
+                    if src.starts_with("//") {
+                        format!("https:{src}")
+                    } else {
+                        src.to_string()
+                    }
+                });
 
             let mut extra: Vec<(String, String)> = Vec::new();
             let mut push = |label: &'static str, value: Option<String>| {
-                if let Some(value) = value {
-                    if !value.is_empty() && !is_placeholder(&value) {
-                        extra.push((label.to_string(), value));
-                    }
+                if let Some(value) = value
+                    && !value.is_empty()
+                    && !is_placeholder(&value)
+                {
+                    extra.push((label.to_string(), value));
                 }
             };
             push("Reference", car.reference.clone());
-            push("Transmission", car.transmission_key.as_deref().map(title_key));
+            push(
+                "Transmission",
+                car.transmission_key.as_deref().map(title_key),
+            );
             push("Displacement", car.displacement.map(|cc| format!("{cc}cc")));
             push("Colour", car.color_key.as_deref().map(title_key));
             push("Drive", car.drive_type_key.as_deref().map(title_key));
@@ -384,7 +402,13 @@ mod tests {
     fn page() -> (CarFromJapan, Url) {
         let source = CarFromJapan::with_base(Url::parse("https://example.com/").unwrap());
         let url = source
-            .page_urls(&Target { make: "toyota".into(), model: "supra".into() }, 1)
+            .page_urls(
+                &Target {
+                    make: "toyota".into(),
+                    model: "supra".into(),
+                },
+                1,
+            )
             .unwrap()
             .into_iter()
             .next()
@@ -395,7 +419,13 @@ mod tests {
     #[test]
     fn page_urls_are_ordered_newest_first() {
         let urls = CarFromJapan::new()
-            .page_urls(&Target { make: "toyota".into(), model: "supra".into() }, 2)
+            .page_urls(
+                &Target {
+                    make: "toyota".into(),
+                    model: "supra".into(),
+                },
+                2,
+            )
             .unwrap();
         assert_eq!(
             urls[0].to_string(),
@@ -410,15 +440,37 @@ mod tests {
     #[test]
     fn identifiers_that_do_not_fit_the_site_are_rejected() {
         let source = CarFromJapan::new();
-        assert!(source.page_urls(&Target { make: "Toyota".into(), model: "supra".into() }, 1).is_err());
-        assert!(source.page_urls(&Target { make: "toyota".into(), model: "sup ra".into() }, 1).is_err());
+        assert!(
+            source
+                .page_urls(
+                    &Target {
+                        make: "Toyota".into(),
+                        model: "supra".into()
+                    },
+                    1
+                )
+                .is_err()
+        );
+        assert!(
+            source
+                .page_urls(
+                    &Target {
+                        make: "toyota".into(),
+                        model: "sup ra".into()
+                    },
+                    1
+                )
+                .is_err()
+        );
         assert!(source.index_url("toyota/cars").is_err());
     }
 
     #[test]
     fn a_recorded_result_page_is_read_from_the_embedded_records() {
         let (source, url) = page();
-        let parsed = source.parse_page(&url, &fixture!(supra_newest.html)).expect("parses");
+        let parsed = source
+            .parse_page(&url, fixture!(supra_newest.html))
+            .expect("parses");
         assert_eq!(parsed.total, Some(135));
         assert_eq!(parsed.listings.len(), 3);
 
@@ -435,7 +487,10 @@ mod tests {
         assert_eq!(first.mileage_km, Some(25_843));
         assert_eq!(
             first.price,
-            Some(Price { amount: 8_943_001, currency: Currency::Jpy })
+            Some(Price {
+                amount: 8_943_001,
+                currency: Currency::Jpy
+            })
         );
         assert_eq!(
             first.listed_at.map(|date| date.to_rfc3339()),
@@ -458,25 +513,43 @@ mod tests {
         assert_eq!(extra("Reference").as_deref(), Some("CFJ3907978"));
         assert_eq!(extra("Transmission").as_deref(), Some("Automatic"));
         assert_eq!(extra("Displacement").as_deref(), Some("3000cc"));
-        assert_eq!(extra("Colour"), None, "a colour the site does not name is left out");
+        assert_eq!(
+            extra("Colour"),
+            None,
+            "a colour the site does not name is left out"
+        );
         assert_eq!(extra("Drive").as_deref(), Some("2WD"));
         assert_eq!(extra("Fuel").as_deref(), Some("Petrol"));
-        assert_eq!(first.grade.as_deref(), Some("5"), "the inspection grade is read");
+        assert_eq!(
+            first.grade.as_deref(),
+            Some("5"),
+            "the inspection grade is read"
+        );
 
-        let ids: std::collections::HashSet<&str> = parsed.listings.iter().map(|l| l.id.as_str()).collect();
-        assert_eq!(ids.len(), parsed.listings.len(), "records repeat on the page and are de-duplicated");
+        let ids: std::collections::HashSet<&str> =
+            parsed.listings.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(
+            ids.len(),
+            parsed.listings.len(),
+            "records repeat on the page and are de-duplicated"
+        );
     }
 
     #[test]
     fn listings_are_newest_first() {
         let (source, url) = page();
-        let parsed = source.parse_page(&url, &fixture!(supra_newest.html)).unwrap();
+        let parsed = source
+            .parse_page(&url, fixture!(supra_newest.html))
+            .unwrap();
         let stamps: Vec<i64> = parsed
             .listings
             .iter()
             .filter_map(|listing| listing.listed_at.map(|date| date.timestamp_millis()))
             .collect();
-        assert!(stamps.windows(2).all(|pair| pair[0] >= pair[1]), "{stamps:?}");
+        assert!(
+            stamps.windows(2).all(|pair| pair[0] >= pair[1]),
+            "{stamps:?}"
+        );
     }
 
     #[test]
@@ -504,14 +577,19 @@ mod tests {
         assert_eq!(parsed.listings.len(), 1);
         let listing = &parsed.listings[0];
         assert_eq!(listing.grade.as_deref(), Some("4.5"));
-        assert_eq!(listing.image_url.as_deref(), Some("https://static.carfromjapan.com/car_x_259_170"));
+        assert_eq!(
+            listing.image_url.as_deref(),
+            Some("https://static.carfromjapan.com/car_x_259_170")
+        );
     }
 
     #[test]
     fn an_empty_search_result_is_not_an_error() {
         let (source, url) = page();
         let body = r#"<script>self.__next_f.push([1,"1:{\"cars\":[],\"totalCount\":0,\"__typename\":\"CarListResultSchema\"}"])</script>"#;
-        let parsed = source.parse_page(&url, body).expect("an empty search is valid");
+        let parsed = source
+            .parse_page(&url, body)
+            .expect("an empty search is valid");
         assert_eq!(parsed.total, Some(0));
         assert!(parsed.listings.is_empty());
     }
@@ -519,15 +597,30 @@ mod tests {
     #[test]
     fn the_make_page_yields_every_model_with_its_key() {
         let models = CarFromJapan::new()
-            .parse_index(&fixture!(toyota_models.html))
+            .parse_index(fixture!(toyota_models.html))
             .expect("parses");
         assert!(!models.is_empty());
-        let supra = models.iter().find(|model| model.id == "supra").expect("Supra is listed");
+        let supra = models
+            .iter()
+            .find(|model| model.id == "supra")
+            .expect("Supra is listed");
         assert_eq!(supra.name, "Supra");
         assert!(supra.count.is_some_and(|count| count > 100));
-        let keys: std::collections::HashSet<&str> = models.iter().map(|model| model.id.as_str()).collect();
-        for expected in ["chaser", "mark-ii", "land-cruiser", "hiace-wagon", "crown", "supra"] {
-            assert!(keys.contains(expected), "{expected} missing: has {:?}", keys.iter().take(40).collect::<Vec<_>>());
+        let keys: std::collections::HashSet<&str> =
+            models.iter().map(|model| model.id.as_str()).collect();
+        for expected in [
+            "chaser",
+            "mark-ii",
+            "land-cruiser",
+            "hiace-wagon",
+            "crown",
+            "supra",
+        ] {
+            assert!(
+                keys.contains(expected),
+                "{expected} missing: has {:?}",
+                keys.iter().take(40).collect::<Vec<_>>()
+            );
         }
         assert_eq!(keys.len(), models.len());
     }
@@ -542,9 +635,12 @@ mod tests {
 
     #[test]
     fn the_page_data_decoder_copes_with_real_pages() {
-        let decoded = decode_page_data(&fixture!(supra_newest.html)).expect("decodes");
+        let decoded = decode_page_data(fixture!(supra_newest.html)).expect("decodes");
         assert!(decoded.contains("CarListResultSchema"));
         assert_eq!(decode_page_data("no scripts here"), Some(String::new()));
-        assert_eq!(decode_page_data(r#"<script>self.__next_f.push([1,"bad \q"])</script>"#), None);
+        assert_eq!(
+            decode_page_data(r#"<script>self.__next_f.push([1,"bad \q"])</script>"#),
+            None
+        );
     }
 }

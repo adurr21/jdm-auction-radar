@@ -17,7 +17,7 @@ use serenity::builder::{
 use serenity::model::colour::Colour;
 use serenity::model::id::RoleId;
 
-use crate::domain::{jst, Currency, Listing, Price, SourceKind};
+use crate::domain::{Currency, Listing, Price, SourceKind, jst};
 use crate::store::{GuildSettings, Watch};
 
 /// A made-up listing used by `/test-alert` and by previews of message
@@ -60,25 +60,30 @@ pub const MAX_MESSAGE_LENGTH: usize = 1500;
 /// Colour of the alert embed.
 const EMBED_COLOUR: Colour = Colour::new(0xE2_71_1B);
 
-static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([a-z_]+)\}").expect("valid regex"));
+static PLACEHOLDER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{([a-z_]+)\}").expect("valid regex"));
 
 /// The placeholders a message may use.
 const PLACEHOLDERS: &[&str] = &[
-    "make", "model", "year", "mileage", "price", "grade", "location", "listed", "ends", "title", "source", "url",
-    "ref",
+    "make", "model", "year", "mileage", "price", "grade", "location", "listed", "ends", "title",
+    "source", "url", "ref",
 ];
 
 /// Checks a message template. Returns the first unknown placeholder.
 #[must_use]
 pub fn template_problem(template: &str) -> Option<String> {
     if template.chars().count() > MAX_MESSAGE_LENGTH {
-        return Some(format!("The message is longer than {MAX_MESSAGE_LENGTH} characters."));
+        return Some(format!(
+            "The message is longer than {MAX_MESSAGE_LENGTH} characters."
+        ));
     }
     for captures in PLACEHOLDER.captures_iter(template) {
         let name = &captures[1];
         if !PLACEHOLDERS.contains(&name) {
             let known = PLACEHOLDERS.join(", ");
-            return Some(format!("`{{{name}}}` is not a known placeholder. Known placeholders: {known}."));
+            return Some(format!(
+                "`{{{name}}}` is not a known placeholder. Known placeholders: {known}."
+            ));
         }
     }
     None
@@ -91,12 +96,18 @@ pub fn render(template: &str, listing: &Listing, make: &str, model: &str) -> Str
     let mut values: BTreeMap<&str, String> = BTreeMap::new();
     values.insert("make", make.to_string());
     values.insert("model", model.to_string());
-    values.insert("year", listing.year.map_or_else(|| "unknown".into(), |year| year.to_string()));
+    values.insert(
+        "year",
+        listing
+            .year
+            .map_or_else(|| "unknown".into(), |year| year.to_string()),
+    );
     values.insert(
         "mileage",
-        listing
-            .mileage_km
-            .map_or_else(|| "unknown".into(), |km| format!("{} km", crate::domain::group_thousands(u64::from(km)))),
+        listing.mileage_km.map_or_else(
+            || "unknown".into(),
+            |km| format!("{} km", crate::domain::group_thousands(u64::from(km))),
+        ),
     );
     values.insert(
         "price",
@@ -105,8 +116,14 @@ pub fn render(template: &str, listing: &Listing, make: &str, model: &str) -> Str
             .as_ref()
             .map_or_else(|| "unknown".into(), ToString::to_string),
     );
-    values.insert("grade", listing.grade.clone().unwrap_or_else(|| "unknown".into()));
-    values.insert("location", listing.location.clone().unwrap_or_else(|| "unknown".into()));
+    values.insert(
+        "grade",
+        listing.grade.clone().unwrap_or_else(|| "unknown".into()),
+    );
+    values.insert(
+        "location",
+        listing.location.clone().unwrap_or_else(|| "unknown".into()),
+    );
     values.insert("title", listing.title.clone());
     values.insert("source", listing.source.to_string());
     values.insert("url", listing.url.clone());
@@ -122,7 +139,10 @@ pub fn render(template: &str, listing: &Listing, make: &str, model: &str) -> Str
             .ends_at
             .map_or_else(|| "unknown".into(), |date| format_date(date, true)),
     );
-    values.insert("ref", extra_value(listing, "Reference").unwrap_or_else(|| listing.id.clone()));
+    values.insert(
+        "ref",
+        extra_value(listing, "Reference").unwrap_or_else(|| listing.id.clone()),
+    );
 
     PLACEHOLDER
         .replace_all(template, |captures: &regex_lite::Captures| {
@@ -210,7 +230,6 @@ pub fn build(watch: &Watch, settings: &GuildSettings, listing: &Listing) -> Opti
 
 /// The Discord message for an alert: the role ping and the server's text, an
 /// embed with the car's details and photo, and a button that opens the listing.
-#[must_use]
 pub fn message(alert: &Alert) -> CreateMessage {
     let listing = &alert.listing;
     let mut content = String::new();
@@ -244,14 +263,16 @@ pub fn message(alert: &Alert) -> CreateMessage {
         .content(content)
         .embed(embed)
         .components(vec![CreateActionRow::Buttons(vec![
-            CreateButton::new_link(&listing.url).label("Open listing").emoji('🔗'),
+            CreateButton::new_link(&listing.url)
+                .label("Open listing")
+                .emoji('🔗'),
         ])]);
     // Name the role explicitly so the ping goes through even when the role
     // is not mentionable by everyone, without allowing any other pings.
     message = match alert.role_id {
-        Some(role) => message.allowed_mentions(
-            CreateAllowedMentions::new().roles(vec![RoleId::new(role)]),
-        ),
+        Some(role) => {
+            message.allowed_mentions(CreateAllowedMentions::new().roles(vec![RoleId::new(role)]))
+        }
         None => message.allowed_mentions(CreateAllowedMentions::new()),
     };
     message
@@ -266,7 +287,6 @@ fn embed_title(label: &str, listing: &Listing) -> String {
 }
 
 /// The car's details as embed fields, skipping what the site does not show.
-#[must_use]
 pub fn facts(listing: &Listing) -> Vec<(&'static str, String)> {
     let mut facts: Vec<(&'static str, String)> = Vec::new();
     let mut push = |name: &'static str, value: Option<String>| {
@@ -288,7 +308,10 @@ pub fn facts(listing: &Listing) -> Vec<(&'static str, String)> {
         "Listed",
         listing.listed_at.map(|date| format_date(date, false)),
     );
-    push("Auction ends", listing.ends_at.map(|date| format_date(date, true)));
+    push(
+        "Auction ends",
+        listing.ends_at.map(|date| format_date(date, true)),
+    );
     for (label, name) in [
         ("Transmission", "Transmission"),
         ("Displacement", "Displacement"),
@@ -319,7 +342,10 @@ mod tests {
             model: None,
             year: Some(1993),
             mileage_km: Some(29_400),
-            price: Some(Price { amount: 7_300_000, currency: Currency::Jpy }),
+            price: Some(Price {
+                amount: 7_300_000,
+                currency: Currency::Jpy,
+            }),
             grade: None,
             ends_at: Some(jst().with_ymd_and_hms(2027, 1, 2, 21, 3, 0).unwrap()),
             listed_at: Some(jst().with_ymd_and_hms(2026, 12, 26, 15, 39, 0).unwrap()),
@@ -389,18 +415,23 @@ mod tests {
             listed_at: None,
             ..listing()
         };
-        let text = render("Year {year}, {price}, {mileage}, listed {listed}", &bare, "Toyota", "Supra");
-        assert_eq!(
-            text,
-            "Year unknown, unknown, unknown, listed unknown"
+        let text = render(
+            "Year {year}, {price}, {mileage}, listed {listed}",
+            &bare,
+            "Toyota",
+            "Supra",
         );
+        assert_eq!(text, "Year unknown, unknown, unknown, listed unknown");
         assert_eq!(render("{ref}", &bare, "Toyota", "Supra"), "s1");
     }
 
     #[test]
     fn the_default_message_names_the_car_and_the_site() {
         let alert = build(&watch(), &settings(), &listing()).expect("alert");
-        assert_eq!(alert.text, "New Toyota Supra listed on Yahoo! Auctions Japan!");
+        assert_eq!(
+            alert.text,
+            "New Toyota Supra listed on Yahoo! Auctions Japan!"
+        );
         assert_eq!(alert.channel_id, 500);
         assert_eq!(alert.role_id, Some(42), "the server's default role is used");
         assert!(alert.deliverable());
@@ -418,7 +449,10 @@ mod tests {
 
     #[test]
     fn nothing_is_sent_until_the_server_has_an_alert_channel() {
-        let no_channel = GuildSettings { alert_channel_id: None, ..settings() };
+        let no_channel = GuildSettings {
+            alert_channel_id: None,
+            ..settings()
+        };
         assert!(build(&watch(), &no_channel, &listing()).is_none());
     }
 
@@ -426,7 +460,10 @@ mod tests {
     fn the_message_pings_exactly_the_watched_role() {
         let alert = build(&watch(), &settings(), &listing()).expect("alert");
         let json = serde_json::to_value(message(&alert)).expect("serialises");
-        assert_eq!(json["content"], "<@&42> New Toyota Supra listed on Yahoo! Auctions Japan!");
+        assert_eq!(
+            json["content"],
+            "<@&42> New Toyota Supra listed on Yahoo! Auctions Japan!"
+        );
         assert_eq!(
             json["allowed_mentions"],
             serde_json::json!({ "parse": [], "roles": ["42"], "users": [] })
@@ -441,7 +478,12 @@ mod tests {
             .as_array()
             .expect("fields")
             .iter()
-            .map(|field| (field["name"].as_str().unwrap().to_string(), field["value"].clone()))
+            .map(|field| {
+                (
+                    field["name"].as_str().unwrap().to_string(),
+                    field["value"].clone(),
+                )
+            })
             .collect();
         assert_eq!(fields["Price"], "¥7,300,000");
         assert_eq!(fields["Mileage"], "29,400 km");
@@ -450,7 +492,10 @@ mod tests {
         assert_eq!(fields["Listed"], "26 Dec 2026");
         assert_eq!(fields["Auction ends"], "2 Jan 2027 21:03 JST");
         assert_eq!(fields["Bids"], "5");
-        assert!(!fields.contains_key("Grade"), "details the site does not show are left out");
+        assert!(
+            !fields.contains_key("Grade"),
+            "details the site does not show are left out"
+        );
 
         let button = &json["components"][0]["components"][0];
         assert_eq!(button["style"], 5);
@@ -460,7 +505,10 @@ mod tests {
 
     #[test]
     fn without_a_role_nothing_is_pinged() {
-        let settings = GuildSettings { default_role_id: None, ..settings() };
+        let settings = GuildSettings {
+            default_role_id: None,
+            ..settings()
+        };
         let alert = build(&watch(), &settings, &listing()).expect("alert");
         assert_eq!(alert.role_id, None);
         let json = serde_json::to_value(message(&alert)).expect("serialises");

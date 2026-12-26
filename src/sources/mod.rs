@@ -20,7 +20,7 @@ pub mod js_string;
 mod robots;
 mod yahoo_auctions;
 
-pub use car_from_japan::{decode_page_data, CarFromJapan};
+pub use car_from_japan::{CarFromJapan, decode_page_data};
 pub use car_sensor::CarSensor;
 pub use goo_net::GooNet;
 pub use http::{FetchError, Fetcher};
@@ -67,7 +67,9 @@ pub struct SiteModel {
 pub enum SourceError {
     /// The page does not look like a result page any more: the site changed
     /// its layout, or returned a block or error page instead of results.
-    #[error("{site}: the page does not look like a search result page; the site's layout may have changed or it blocked the request")]
+    #[error(
+        "{site}: the page does not look like a search result page; the site's layout may have changed or it blocked the request"
+    )]
     LayoutChanged { site: &'static str },
     /// The site's identifiers stored for this model do not fit the site's URL
     /// rules (for example a Goo-net slug used as a CARSENSOR code).

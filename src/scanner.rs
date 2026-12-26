@@ -13,11 +13,11 @@ use chrono::Utc;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
-use crate::alert::{build, Alert};
+use crate::alert::{Alert, build};
 use crate::catalog::Catalog;
 use crate::config::Config;
 use crate::domain::{Listing, SourceKind};
-use crate::matching::{plan, passes, Search};
+use crate::matching::{Search, passes, plan};
 use crate::sources::{Fetcher, RobotsVerdict, Source, SourceError};
 use crate::store::{GuildSettings, ScanOutcome, Store};
 
@@ -119,7 +119,12 @@ const MAX_SLEEP: Duration = Duration::from_secs(30);
 
 impl Scanner {
     #[must_use]
-    pub fn new(store: Store, catalog: Catalog, config: &Config, notifier: Arc<dyn Notifier>) -> Self {
+    pub fn new(
+        store: Store,
+        catalog: Catalog,
+        config: &Config,
+        notifier: Arc<dyn Notifier>,
+    ) -> Self {
         let sites = sites_from_config(config).unwrap_or_else(|err| {
             tracing::error!(error = %err, "could not prepare the sites");
             Vec::new()
@@ -138,7 +143,12 @@ impl Scanner {
     ) -> Self {
         let intervals = sites
             .iter()
-            .map(|site| (site.source.kind(), config.poll_interval_for(site.source.kind().key())))
+            .map(|site| {
+                (
+                    site.source.kind(),
+                    config.poll_interval_for(site.source.kind().key()),
+                )
+            })
             .collect();
         Self {
             store,
@@ -217,11 +227,13 @@ impl Scanner {
             .min(MAX_SLEEP)
     }
 
-
     async fn restart_waits(&self, kinds: &[SourceKind], now: Instant) {
         let mut timers = self.due.lock().await;
         for kind in kinds {
-            timers.insert(*kind, now + self.intervals.get(kind).copied().unwrap_or(MAX_SLEEP));
+            timers.insert(
+                *kind,
+                now + self.intervals.get(kind).copied().unwrap_or(MAX_SLEEP),
+            );
         }
     }
 
@@ -243,7 +255,11 @@ impl Scanner {
             }
         };
         let mut report = BTreeMap::new();
-        for site in self.sites.iter().filter(|site| only.is_none_or(|only| only.contains(&site.source.kind()))) {
+        for site in self
+            .sites
+            .iter()
+            .filter(|site| only.is_none_or(|only| only.contains(&site.source.kind())))
+        {
             let result = self.visit(site, &watches).await;
             let outcome = match &result.error {
                 None => ScanOutcome::Success {
@@ -253,7 +269,11 @@ impl Scanner {
                     error: error.clone(),
                 },
             };
-            if let Err(err) = self.store.record_scan(site.source.kind(), &outcome, Utc::now()).await {
+            if let Err(err) = self
+                .store
+                .record_scan(site.source.kind(), &outcome, Utc::now())
+                .await
+            {
                 tracing::warn!(error = %err, "could not record the visit");
             }
             report.insert(site.source.kind(), result);
@@ -312,7 +332,9 @@ impl Scanner {
                 }
             }
         }
-        let Visit { alerts, mut report, .. } = visit;
+        let Visit {
+            alerts, mut report, ..
+        } = visit;
         for alert in &alerts {
             if let Err(err) = self.notifier.send(alert).await {
                 match err {
@@ -320,7 +342,10 @@ impl Scanner {
                         // Stop trying until the server picks an alert channel again.
                         let _ = self
                             .store
-                            .set_guild_setting(alert.guild_id, crate::store::GuildSetting::AlertChannel(None))
+                            .set_guild_setting(
+                                alert.guild_id,
+                                crate::store::GuildSetting::AlertChannel(None),
+                            )
                             .await;
                         tracing::warn!(
                             guild = alert.guild_id,
@@ -371,11 +396,7 @@ impl Scanner {
         let key = search.key();
         let already_ran = self.store.is_search_seeded(&key).await.unwrap_or(true);
         let ids: Vec<String> = listings.iter().map(|listing| listing.id.clone()).collect();
-        let fresh = match self
-            .store
-            .remember_listings(search.source, &ids, now)
-            .await
-        {
+        let fresh = match self.store.remember_listings(search.source, &ids, now).await {
             Ok(fresh) => fresh,
             Err(err) => {
                 tracing::warn!(error = %err, "could not remember the listings");
@@ -398,29 +419,37 @@ impl Scanner {
         visit.report.new_listings += u32::try_from(fresh.len()).unwrap_or(u32::MAX);
 
         let mut matched: Vec<i64> = Vec::new();
-        for listing in listings.iter().filter(|listing| fresh.contains(&listing.id)) {
-            for watch in search.watches.iter().filter(|watch| passes(listing, &watch.filters)) {
+        for listing in listings
+            .iter()
+            .filter(|listing| fresh.contains(&listing.id))
+        {
+            for watch in search
+                .watches
+                .iter()
+                .filter(|watch| passes(listing, &watch.filters))
+            {
                 let settings = match visit.settings.entry(watch.guild_id) {
-                    std::collections::btree_map::Entry::Occupied(entry) => Some(entry.get().clone()),
-                    std::collections::btree_map::Entry::Vacant(entry) => match self
-                        .store
-                        .guild_settings(watch.guild_id)
-                        .await
-                    {
-                        Ok(found) => {
-                            entry.insert(found.clone());
-                            Some(found)
+                    std::collections::btree_map::Entry::Occupied(entry) => {
+                        Some(entry.get().clone())
+                    }
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        match self.store.guild_settings(watch.guild_id).await {
+                            Ok(found) => {
+                                entry.insert(found.clone());
+                                Some(found)
+                            }
+                            Err(err) => {
+                                tracing::warn!(error = %err, "could not read the server's settings");
+                                None
+                            }
                         }
-                        Err(err) => {
-                            tracing::warn!(error = %err, "could not read the server's settings");
-                            None
-                        }
-                    },
+                    }
                 };
                 // The match counts even when the server has no alert channel
                 // yet; the watch is doing its job, the server is not listening.
                 matched.push(watch.id);
-                if let Some(alert) = settings.and_then(|settings| build(watch, &settings, listing)) {
+                if let Some(alert) = settings.and_then(|settings| build(watch, &settings, listing))
+                {
                     visit.alerts.push(alert);
                 }
             }
@@ -460,9 +489,7 @@ impl MessagePacer {
         let next = {
             let mut last = self.last.lock().await;
             let now = tokio::time::Instant::now();
-            let next = last
-                .get(&channel)
-                .map_or(now, |last| *last + self.window);
+            let next = last.get(&channel).map_or(now, |last| *last + self.window);
             last.insert(channel, next.max(now));
             next
         };
@@ -507,17 +534,40 @@ mod tests {
         let server = wiremock::MockServer::start().await;
         let base = Url::parse(&server.uri()).unwrap().join("/").unwrap();
         let store = Store::open_in_memory().await.unwrap();
-        store.set_guild_setting(1, crate::store::GuildSetting::AlertChannel(Some(500))).await.unwrap();
-        let fetcher = Arc::new(Fetcher::with_client(reqwest::Client::new(), "radar-test/1", Duration::ZERO));
+        store
+            .set_guild_setting(1, crate::store::GuildSetting::AlertChannel(Some(500)))
+            .await
+            .unwrap();
+        let fetcher = Arc::new(Fetcher::with_client(
+            reqwest::Client::new(),
+            "radar-test/1",
+            Duration::ZERO,
+        ));
         let sites = vec![SiteSource {
             source: Box::new(crate::sources::GooNet::with_base(base)),
             fetcher,
             pages: 1,
             respect_robots: true,
         }];
-        let scanner = Scanner::with_sites(store.clone(), catalog(), &config(announce_existing), notifier, sites);
-        let h = Harness { server, store, notifier: Arc::new(Collect::default()), scanner };
-        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1"]))).await;
+        let scanner = Scanner::with_sites(
+            store.clone(),
+            catalog(),
+            &config(announce_existing),
+            notifier,
+            sites,
+        );
+        let h = Harness {
+            server,
+            store,
+            notifier: Arc::new(Collect::default()),
+            scanner,
+        };
+        serve(
+            &h,
+            "/usedcars/TOYOTA/SUPRA/",
+            &urls_as_str(&listing_urls(&["1"])),
+        )
+        .await;
         let watch = watch(&h.store, None).await;
         h.scanner.scan().await;
         (h, watch)
@@ -586,9 +636,16 @@ source_ids = { goo_net = "SUPRA" }
         let server = wiremock::MockServer::start().await;
         let base = Url::parse(&server.uri()).unwrap().join("/").unwrap();
         let store = Store::open_in_memory().await.unwrap();
-        store.set_guild_setting(1, crate::store::GuildSetting::AlertChannel(Some(500))).await.unwrap();
+        store
+            .set_guild_setting(1, crate::store::GuildSetting::AlertChannel(Some(500)))
+            .await
+            .unwrap();
         let notifier = Arc::new(Collect::default());
-        let fetcher = Arc::new(Fetcher::with_client(reqwest::Client::new(), "radar-test/1", Duration::ZERO));
+        let fetcher = Arc::new(Fetcher::with_client(
+            reqwest::Client::new(),
+            "radar-test/1",
+            Duration::ZERO,
+        ));
         let sites = vec![
             SiteSource {
                 source: Box::new(crate::sources::GooNet::with_base(base.clone())),
@@ -604,8 +661,19 @@ source_ids = { goo_net = "SUPRA" }
             },
         ];
         no_robots(&server).await;
-        let scanner = Scanner::with_sites(store.clone(), catalog(), &config(announce_existing), notifier.clone(), sites);
-        Harness { server, store, notifier, scanner }
+        let scanner = Scanner::with_sites(
+            store.clone(),
+            catalog(),
+            &config(announce_existing),
+            notifier.clone(),
+            sites,
+        );
+        Harness {
+            server,
+            store,
+            notifier,
+            scanner,
+        }
     }
 
     /// Serves a listing page. Whatever was served before is forgotten, so a
@@ -628,7 +696,9 @@ source_ids = { goo_net = "SUPRA" }
     }
 
     fn listing_urls(ids: &[&str]) -> Vec<String> {
-        ids.iter().map(|id| format!("/usedcars/TOYOTA/SUPRA/{id}/")).collect()
+        ids.iter()
+            .map(|id| format!("/usedcars/TOYOTA/SUPRA/{id}/"))
+            .collect()
     }
 
     fn urls_as_str(urls: &[String]) -> Vec<&str> {
@@ -645,7 +715,10 @@ source_ids = { goo_net = "SUPRA" }
                 model_name: "Supra".into(),
                 role_id: Some(42),
                 message: None,
-                filters: Filters { max_price_jpy: price_limit, ..Filters::default() },
+                filters: Filters {
+                    max_price_jpy: price_limit,
+                    ..Filters::default()
+                },
                 created_by: 7,
             })
             .await
@@ -662,7 +735,16 @@ source_ids = { goo_net = "SUPRA" }
 
         // The first check only remembers what is listed.
         let report = h.scanner.scan().await;
-        assert_eq!(report[&SourceKind::GooNet], SourceReport { searches: 1, listings_seen: 1, new_listings: 0, alerts: 0, error: None });
+        assert_eq!(
+            report[&SourceKind::GooNet],
+            SourceReport {
+                searches: 1,
+                listings_seen: 1,
+                new_listings: 0,
+                alerts: 0,
+                error: None
+            }
+        );
         assert!(h.notifier.0.lock().unwrap().is_empty());
 
         // A listing that appears afterwards is announced.
@@ -674,13 +756,28 @@ source_ids = { goo_net = "SUPRA" }
         let alerts = h.notifier.0.lock().unwrap().clone();
         assert_eq!(alerts.len(), 1);
         assert_eq!(alerts[0].listing.id, "222");
-        assert_eq!(alerts[0].listing.url, format!("{}/usedcars/TOYOTA/SUPRA/222/", h.server.uri()));
+        assert_eq!(
+            alerts[0].listing.url,
+            format!("{}/usedcars/TOYOTA/SUPRA/222/", h.server.uri())
+        );
         assert_eq!(alerts[0].listing.year, Some(1998));
-        assert_eq!(alerts[0].listing.price.as_ref().map(|price| price.amount), Some(3_000_000));
+        assert_eq!(
+            alerts[0].listing.price.as_ref().map(|price| price.amount),
+            Some(3_000_000)
+        );
         assert_eq!(alerts[0].channel_id, 500);
         assert_eq!(alerts[0].role_id, Some(42));
-        assert_eq!(alerts[0].text, "New Toyota Supra listed on Goo-net Exchange!");
-        assert!(alerts[0].listing.image_url.as_deref().is_some_and(|url| url.ends_with("222.jpg")));
+        assert_eq!(
+            alerts[0].text,
+            "New Toyota Supra listed on Goo-net Exchange!"
+        );
+        assert!(
+            alerts[0]
+                .listing
+                .image_url
+                .as_deref()
+                .is_some_and(|url| url.ends_with("222.jpg"))
+        );
 
         // The same page again announces nothing.
         let report = h.scanner.scan().await;
@@ -691,14 +788,28 @@ source_ids = { goo_net = "SUPRA" }
     #[tokio::test]
     async fn limits_are_applied_and_matches_are_counted() {
         let h = harness(false).await;
-        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1"]))).await;
+        serve(
+            &h,
+            "/usedcars/TOYOTA/SUPRA/",
+            &urls_as_str(&listing_urls(&["1"])),
+        )
+        .await;
         let watch = watch(&h.store, Some(2_000_000)).await;
         h.scanner.scan().await;
 
-        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1", "2"]))).await;
+        serve(
+            &h,
+            "/usedcars/TOYOTA/SUPRA/",
+            &urls_as_str(&listing_urls(&["1", "2"])),
+        )
+        .await;
         let report = h.scanner.scan().await;
         assert_eq!(report[&SourceKind::GooNet].new_listings, 1, "{report:?}");
-        assert_eq!(report[&SourceKind::GooNet].alerts, 0, "the listing costs 3,000,000 yen, over the limit");
+        assert_eq!(
+            report[&SourceKind::GooNet].alerts,
+            0,
+            "the listing costs 3,000,000 yen, over the limit"
+        );
         assert!(h.notifier.0.lock().unwrap().is_empty());
         let saved = h.store.watch(watch).await.unwrap().unwrap();
         assert_eq!(saved.match_count, 0);
@@ -707,7 +818,12 @@ source_ids = { goo_net = "SUPRA" }
     #[tokio::test]
     async fn alerts_existing_when_configured() {
         let h = harness(true).await;
-        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["9"]))).await;
+        serve(
+            &h,
+            "/usedcars/TOYOTA/SUPRA/",
+            &urls_as_str(&listing_urls(&["9"])),
+        )
+        .await;
         watch(&h.store, None).await;
         let report = h.scanner.scan().await;
         assert_eq!(report[&SourceKind::GooNet].alerts, 1);
@@ -721,7 +837,9 @@ source_ids = { goo_net = "SUPRA" }
         no_robots(&h.server).await;
         wiremock::Mock::given(wiremock::matchers::method("GET"))
             .and(wiremock::matchers::path("/usedcars/TOYOTA/SUPRA/"))
-            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("<html>maintenance</html>"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_string("<html>maintenance</html>"),
+            )
             .mount(&h.server)
             .await;
         let report = h.scanner.scan().await;
@@ -744,7 +862,8 @@ source_ids = { goo_net = "SUPRA" }
         let base = Url::parse(&server.uri()).unwrap().join("/").unwrap();
         wiremock::Mock::given(wiremock::matchers::path("/robots.txt"))
             .respond_with(
-                wiremock::ResponseTemplate::new(200).set_body_string("User-agent: *\nDisallow: /usedcars/\n"),
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string("User-agent: *\nDisallow: /usedcars/\n"),
             )
             .mount(&server)
             .await;
@@ -753,24 +872,47 @@ source_ids = { goo_net = "SUPRA" }
         let notifier = Arc::new(Collect::default());
         let sites = vec![SiteSource {
             source: Box::new(crate::sources::GooNet::with_base(base)),
-            fetcher: Arc::new(Fetcher::with_client(reqwest::Client::new(), "radar-test/1", Duration::ZERO)),
+            fetcher: Arc::new(Fetcher::with_client(
+                reqwest::Client::new(),
+                "radar-test/1",
+                Duration::ZERO,
+            )),
             pages: 1,
             respect_robots: true,
         }];
-        let scanner = Scanner::with_sites(store, catalog(), &config(false), notifier.clone(), sites);
+        let scanner =
+            Scanner::with_sites(store, catalog(), &config(false), notifier.clone(), sites);
         let report = scanner.scan().await;
-        assert!(report[&SourceKind::GooNet].error.as_deref().is_some_and(|error| error.contains("robots.txt")));
+        assert!(
+            report[&SourceKind::GooNet]
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("robots.txt"))
+        );
         assert!(notifier.0.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
     async fn servers_without_an_alert_channel_receive_nothing() {
         let h = harness(false).await;
-        h.store.set_guild_setting(1, crate::store::GuildSetting::AlertChannel(None)).await.unwrap();
-        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1"]))).await;
+        h.store
+            .set_guild_setting(1, crate::store::GuildSetting::AlertChannel(None))
+            .await
+            .unwrap();
+        serve(
+            &h,
+            "/usedcars/TOYOTA/SUPRA/",
+            &urls_as_str(&listing_urls(&["1"])),
+        )
+        .await;
         watch(&h.store, None).await;
         h.scanner.scan().await;
-        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1", "2"]))).await;
+        serve(
+            &h,
+            "/usedcars/TOYOTA/SUPRA/",
+            &urls_as_str(&listing_urls(&["1", "2"])),
+        )
+        .await;
         let report = h.scanner.scan().await;
         assert_eq!(report[&SourceKind::GooNet].new_listings, 1, "{report:?}");
         assert_eq!(report[&SourceKind::GooNet].alerts, 0);
@@ -780,7 +922,12 @@ source_ids = { goo_net = "SUPRA" }
     #[tokio::test]
     async fn two_watches_for_one_model_share_one_search() {
         let h = harness(false).await;
-        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1"]))).await;
+        serve(
+            &h,
+            "/usedcars/TOYOTA/SUPRA/",
+            &urls_as_str(&listing_urls(&["1"])),
+        )
+        .await;
         watch(&h.store, None).await;
         watch(&h.store, Some(100)).await;
         let report = h.scanner.scan().await;
@@ -790,12 +937,24 @@ source_ids = { goo_net = "SUPRA" }
     #[tokio::test]
     async fn losing_access_to_the_alert_channel_pauses_alerts_for_that_server() {
         let (h, _) = seeded(false, Arc::new(LockedOut)).await;
-        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1", "2"]))).await;
+        serve(
+            &h,
+            "/usedcars/TOYOTA/SUPRA/",
+            &urls_as_str(&listing_urls(&["1", "2"])),
+        )
+        .await;
         let report = h.scanner.scan().await;
         assert_eq!(report[&SourceKind::GooNet].alerts, 0);
         let settings = h.store.guild_settings(1).await.unwrap();
-        assert_eq!(settings.alert_channel_id, None, "the server stops receiving alerts until it picks a channel again");
-        assert_eq!(h.store.watch(1).await.unwrap().unwrap().match_count, 1, "the match is still counted");
+        assert_eq!(
+            settings.alert_channel_id, None,
+            "the server stops receiving alerts until it picks a channel again"
+        );
+        assert_eq!(
+            h.store.watch(1).await.unwrap().unwrap().match_count,
+            1,
+            "the match is still counted"
+        );
     }
 
     #[tokio::test]
@@ -813,34 +972,66 @@ source_ids = { goo_net = "SUPRA" }
                 source: Box::new(crate::sources::GooNet::with_base(
                     Url::parse(&h.server.uri()).unwrap().join("/").unwrap(),
                 )),
-                fetcher: Arc::new(Fetcher::with_client(reqwest::Client::new(), "radar-test/1", Duration::ZERO)),
+                fetcher: Arc::new(Fetcher::with_client(
+                    reqwest::Client::new(),
+                    "radar-test/1",
+                    Duration::ZERO,
+                )),
                 pages: 1,
                 respect_robots: true,
             }],
         );
         // The first tick visits the site while it still shows the old listing.
-        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1"]))).await;
+        serve(
+            &h,
+            "/usedcars/TOYOTA/SUPRA/",
+            &urls_as_str(&listing_urls(&["1"])),
+        )
+        .await;
         h.scanner.tick().await;
-        serve(&h, "/usedcars/TOYOTA/SUPRA/", &urls_as_str(&listing_urls(&["1", "2"]))).await;
+        serve(
+            &h,
+            "/usedcars/TOYOTA/SUPRA/",
+            &urls_as_str(&listing_urls(&["1", "2"])),
+        )
+        .await;
         let wait = h.scanner.time_until_next_visit();
-        assert!(wait > Duration::from_millis(1500) && wait <= Duration::from_secs(2), "{wait:?}");
+        assert!(
+            wait > Duration::from_millis(1500) && wait <= Duration::from_secs(2),
+            "{wait:?}"
+        );
         assert!(h.scanner.tick().await.is_empty(), "nothing is due yet");
         tokio::time::sleep(Duration::from_millis(2100)).await;
         let report = h.scanner.tick().await;
         assert_eq!(report[&SourceKind::GooNet].new_listings, 1);
         assert_eq!(report[&SourceKind::GooNet].alerts, 1);
-        assert!(h.scanner.tick().await.is_empty(), "the waiting time restarted");
+        assert!(
+            h.scanner.tick().await.is_empty(),
+            "the waiting time restarted"
+        );
     }
     #[tokio::test(start_paused = true)]
     async fn messages_to_a_channel_are_spaced_and_channels_do_not_wait_for_each_other() {
         let pacer = MessagePacer::new(Duration::from_secs(2));
         let start = tokio::time::Instant::now();
         pacer.wait_turn(10).await;
-        assert_eq!(start.elapsed(), Duration::ZERO, "the first message to a channel goes out at once");
+        assert_eq!(
+            start.elapsed(),
+            Duration::ZERO,
+            "the first message to a channel goes out at once"
+        );
         pacer.wait_turn(20).await;
-        assert_eq!(start.elapsed(), Duration::ZERO, "another channel is not held up");
+        assert_eq!(
+            start.elapsed(),
+            Duration::ZERO,
+            "another channel is not held up"
+        );
         pacer.wait_turn(10).await;
-        assert_eq!(start.elapsed(), Duration::from_secs(2), "a second message to a channel waits");
+        assert_eq!(
+            start.elapsed(),
+            Duration::from_secs(2),
+            "a second message to a channel waits"
+        );
         pacer.wait_turn(20).await;
         assert_eq!(start.elapsed(), Duration::from_secs(2));
     }

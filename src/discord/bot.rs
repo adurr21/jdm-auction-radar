@@ -9,7 +9,7 @@ use serenity::all::{ComponentInteraction, GatewayIntents};
 use serenity::http::{Http, HttpBuilder};
 
 use super::wizard::{self, Move, Step};
-use super::{commands, App, Refusal};
+use super::{App, Refusal, commands};
 use crate::catalog::Catalog;
 use crate::config::Config;
 use crate::scanner::Scanner;
@@ -55,9 +55,20 @@ pub async fn run(http: Http, store: Store, catalog: Catalog, config: Config) -> 
                 ctx.http.set_application_id(ready.application.id);
                 poise::builtins::register_globally(ctx, &framework.options().commands).await?;
                 let notifier = Arc::new(super::DiscordNotifier::new(ctx.http.clone(), MESSAGE_GAP));
-                let scanner = Arc::new(Scanner::new(store.clone(), catalog.clone(), &config, notifier.clone()));
+                let scanner = Arc::new(Scanner::new(
+                    store.clone(),
+                    catalog.clone(),
+                    &config,
+                    notifier.clone(),
+                ));
                 tokio::spawn(keep_checking(scanner.clone()));
-                Ok(Arc::new(App { store, catalog, scanner, notifier, config }))
+                Ok(Arc::new(App {
+                    store,
+                    catalog,
+                    scanner,
+                    notifier,
+                    config,
+                }))
             })
         })
         .build();
@@ -86,7 +97,9 @@ async fn keep_checking(scanner: Arc<Scanner>) {
                 None if result.alerts > 0 => {
                     tracing::info!(site = %source, new = result.new_listings, alerts = result.alerts, "alerts sent");
                 }
-                None => tracing::debug!(site = %source, listings = result.listings_seen, "check finished"),
+                None => {
+                    tracing::debug!(site = %source, listings = result.listings_seen, "check finished")
+                }
             }
         }
         tokio::time::sleep(scanner.time_until_next_visit()).await;
@@ -97,18 +110,23 @@ async fn keep_checking(scanner: Arc<Scanner>) {
 /// everything else as a bug.
 async fn report_error(error: poise::FrameworkError<'_, Arc<App>, BoxError>) {
     let answer = match &error {
-        poise::FrameworkError::Command { error, .. } => match error.downcast_ref::<Refusal>() {
-            Some(refusal) => Some(refusal.0.clone()),
-            None => None,
-        },
-        poise::FrameworkError::ArgumentParse { error, .. } => Some(format!("That does not look right: {error}")),
+        poise::FrameworkError::Command { error, .. } => error
+            .downcast_ref::<Refusal>()
+            .map(|refusal| refusal.0.clone()),
+        poise::FrameworkError::ArgumentParse { error, .. } => {
+            Some(format!("That does not look right: {error}"))
+        }
         poise::FrameworkError::GuildOnly { .. } => {
             Some("This command can only be used inside a server.".to_string())
         }
-        poise::FrameworkError::MissingUserPermissions { .. } | poise::FrameworkError::NotAnOwner { .. } => {
+        poise::FrameworkError::MissingUserPermissions { .. }
+        | poise::FrameworkError::NotAnOwner { .. } => {
             Some("You do not have permission to use this command.".to_string())
         }
-        poise::FrameworkError::MissingBotPermissions { missing_permissions, .. } => Some(format!(
+        poise::FrameworkError::MissingBotPermissions {
+            missing_permissions,
+            ..
+        } => Some(format!(
             "The bot is missing permissions for this: {missing_permissions}. Check its role and the channel settings."
         )),
         _ => None,
@@ -121,7 +139,10 @@ async fn report_error(error: poise::FrameworkError<'_, Arc<App>, BoxError>) {
         tracing::error!(error = %error, "command failed");
         "Something went wrong. The details are in the bot's log.".to_string()
     });
-    if let Err(err) = ctx.send(poise::CreateReply::default().content(text).ephemeral(true)).await {
+    if let Err(err) = ctx
+        .send(poise::CreateReply::default().content(text).ephemeral(true))
+        .await
+    {
         tracing::warn!(error = %err, "could not report an error to the member");
     }
 }
@@ -144,35 +165,47 @@ async fn on_event(ctx: FrameworkContext<'_>, event: &serenity::FullEvent) -> Res
 }
 
 /// A dropdown or button of the watch flow was used.
-async fn on_wizard(ctx: FrameworkContext<'_>, interaction: &ComponentInteraction) -> Result<(), BoxError> {
+async fn on_wizard(
+    ctx: FrameworkContext<'_>,
+    interaction: &ComponentInteraction,
+) -> Result<(), BoxError> {
     let app = ctx.user_data;
     let serenity_ctx = ctx.serenity_context;
     let custom_id = interaction.data.custom_id.as_str();
     let update = |text: String, rows: Vec<serenity::CreateActionRow>| {
         serenity::CreateInteractionResponse::UpdateMessage(
-            serenity::CreateInteractionResponseMessage::new().content(text).components(rows),
+            serenity::CreateInteractionResponseMessage::new()
+                .content(text)
+                .components(rows),
         )
     };
 
     // Dropdowns carry their step in the custom ID; buttons carry it after
     // the button's name.
     let step_after = match (Step::parse(custom_id), commands::chosen(interaction)) {
-        (Some(step), Some(value)) => match wizard::select(&step, &value, &app.catalog, &app.sources()) {
-            Move::Show(step) => step,
-            // A choice that does not fit the screen starts the flow over.
-            Move::Create { .. } | Move::Restart => Step::Make { page: 0 },
-            Move::Cancel => Step::Make { page: 0 },
-        },
+        (Some(step), Some(value)) => {
+            match wizard::select(&step, &value, &app.catalog, &app.sources()) {
+                Move::Show(step) => step,
+                // A choice that does not fit the screen starts the flow over.
+                Move::Create { .. } | Move::Restart => Step::Make { page: 0 },
+                Move::Cancel => Step::Make { page: 0 },
+            }
+        }
         _ => match wizard::press(custom_id) {
             Move::Show(step) => step,
             Move::Create { make, model } => {
                 let text = create_watch(app, interaction, make, model).await?;
-                interaction.create_response(serenity_ctx, update(text, Vec::new())).await?;
+                interaction
+                    .create_response(serenity_ctx, update(text, Vec::new()))
+                    .await?;
                 return Ok(());
             }
             Move::Cancel => {
                 interaction
-                    .create_response(serenity_ctx, update("Cancelled. Nothing was saved.".into(), Vec::new()))
+                    .create_response(
+                        serenity_ctx,
+                        update("Cancelled. Nothing was saved.".into(), Vec::new()),
+                    )
                     .await?;
                 return Ok(());
             }
@@ -180,14 +213,23 @@ async fn on_wizard(ctx: FrameworkContext<'_>, interaction: &ComponentInteraction
         },
     };
     let view = commands::wizard_view(&step_after, app).map_err(Refusal)?;
-    interaction.create_response(serenity_ctx, commands::reply(&view)).await?;
+    interaction
+        .create_response(serenity_ctx, commands::reply(&view))
+        .await?;
     Ok(())
 }
 
 /// Saves the watch the member confirmed and returns the text to show.
-async fn create_watch(app: &App, interaction: &ComponentInteraction, make: String, model: String) -> Result<String, BoxError> {
+async fn create_watch(
+    app: &App,
+    interaction: &ComponentInteraction,
+    make: String,
+    model: String,
+) -> Result<String, BoxError> {
     let Some(make_entry) = app.catalog.make(&make) else {
-        return Ok("That make is no longer in the catalogue. Start again with `/watch add`.".to_string());
+        return Ok(
+            "That make is no longer in the catalogue. Start again with `/watch add`.".to_string(),
+        );
     };
     let every_model = model == wizard::ANY_MODEL;
     let model_name = if every_model {
@@ -195,7 +237,12 @@ async fn create_watch(app: &App, interaction: &ComponentInteraction, make: Strin
     } else {
         match app.catalog.model(&make, &model) {
             Some((_, model)) => model.name.clone(),
-            None => return Ok("That model is no longer in the catalogue. Start again with `/watch add`.".to_string()),
+            None => {
+                return Ok(
+                    "That model is no longer in the catalogue. Start again with `/watch add`."
+                        .to_string(),
+                );
+            }
         }
     };
     let Some(guild) = interaction.guild_id else {
@@ -220,14 +267,23 @@ async fn create_watch(app: &App, interaction: &ComponentInteraction, make: Strin
         watch.id,
         watch.label()
     );
-    if app.store.guild_settings(guild.get()).await?.alert_channel_id.is_none() {
+    if app
+        .store
+        .guild_settings(guild.get())
+        .await?
+        .alert_channel_id
+        .is_none()
+    {
         text.push_str("\nAn admin still needs to choose the alert channel with `/config channel`.");
     }
     Ok(text)
 }
 
 /// One of the list's paging buttons was pressed.
-async fn on_list_page(ctx: FrameworkContext<'_>, interaction: &ComponentInteraction) -> Result<(), BoxError> {
+async fn on_list_page(
+    ctx: FrameworkContext<'_>,
+    interaction: &ComponentInteraction,
+) -> Result<(), BoxError> {
     let app = ctx.user_data;
     let page = commands::list_page(&interaction.data.custom_id).unwrap_or(0);
     let Some(guild) = interaction.guild_id else {

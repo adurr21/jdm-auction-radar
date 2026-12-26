@@ -12,8 +12,8 @@
 
 use std::path::{Path, PathBuf};
 
-use jdm_auction_radar::sources::js_string::typed_objects;
 use jdm_auction_radar::sources::decode_page_data;
+use jdm_auction_radar::sources::js_string::typed_objects;
 use regex_lite::Regex;
 use scraper::{Html, Selector};
 
@@ -67,7 +67,9 @@ fn every_element(text: &str, opening: &str, tag: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find(opening) {
-        let Some(element) = balanced(rest, at, tag) else { break };
+        let Some(element) = balanced(rest, at, tag) else {
+            break;
+        };
         found.push(element.to_string());
         rest = &rest[at + element.len()..];
     }
@@ -78,13 +80,21 @@ fn every_element(text: &str, opening: &str, tag: &str) -> Vec<String> {
 #[ignore = "needs saved pages from the sites; see tests/fixtures/README.md"]
 fn goo_net_list_keeps_the_heading_and_the_first_listings() {
     let original = capture("goo_net_list.html");
-    let list_start = original.find("<ul class=\"list-listview\">").expect("result list");
+    let list_start = original
+        .find("<ul class=\"list-listview\">")
+        .expect("result list");
     let list = balanced(&original, list_start, "ul").expect("closed list");
-    let items: Vec<String> = every_element(list, "<li>", "li").into_iter().take(6).collect();
+    let items: Vec<String> = every_element(list, "<li>", "li")
+        .into_iter()
+        .take(6)
+        .collect();
     assert_eq!(items.len(), 6);
     let heading_start = original.find("<h1 class=\"title-page\">").expect("heading");
     let head = &original[heading_start..list_start];
-    assert!(head.contains("Showing"), "the result count sits between heading and list");
+    assert!(
+        head.contains("Showing"),
+        "the result count sits between heading and list"
+    );
     write(
         "goo_net/supra_page1.html",
         &format!(
@@ -104,7 +114,9 @@ fn goo_net_models_keeps_every_model_entry() {
         .match_indices("<input name=\"car_cd[]\"")
         .map(|(at, _)| {
             let list_start = original[..at].rfind("<li>").expect("item around the input");
-            balanced(&original, list_start, "li").expect("closed item").to_string()
+            balanced(&original, list_start, "li")
+                .expect("closed item")
+                .to_string()
         })
         .collect();
     assert!(items.len() > 200, "got {} model entries", items.len());
@@ -128,10 +140,14 @@ fn car_sensor_list_keeps_the_description_and_the_first_cassettes() {
         .expect("description with the listing count")
         .as_str()
         .to_string();
-    let cassettes: Vec<String> = every_element(&original, "<div class=\"cassette js_listTableCassette\"", "div")
-        .into_iter()
-        .take(3)
-        .collect();
+    let cassettes: Vec<String> = every_element(
+        &original,
+        "<div class=\"cassette js_listTableCassette\"",
+        "div",
+    )
+    .into_iter()
+    .take(3)
+    .collect();
     assert_eq!(cassettes.len(), 3);
     write(
         "car_sensor/supra_newest.html",
@@ -165,7 +181,10 @@ fn car_from_japan_pages_keep_a_few_real_records() {
             .and_then(|groups| groups.get(1))
             .map(|group| group.as_str().to_string())
             .expect("record id");
-        if !records.iter().any(|kept: &String| kept.contains(&format!("\"id\":\"{id}\""))) {
+        if !records
+            .iter()
+            .any(|kept: &String| kept.contains(&format!("\"id\":\"{id}\"")))
+        {
             records.push(record);
         }
         if records.len() == 3 {
@@ -184,10 +203,13 @@ fn car_from_japan_pages_keep_a_few_real_records() {
         .and_then(|groups| groups.get(1))
         .map(|group| group.as_str().to_string());
     let card_image = first_preview.and_then(|filename| {
-        Regex::new(&format!(r#"<img[^>]*src="(//static\.carfromjapan\.com/[^"]*{}[^"]*)""#, regex_lite::escape(&filename)))
-            .unwrap()
-            .captures(&list)
-            .and_then(|groups| groups.get(0).map(|whole| whole.as_str().to_string()))
+        Regex::new(&format!(
+            r#"<img[^>]*src="(//static\.carfromjapan\.com/[^"]*{}[^"]*)""#,
+            regex_lite::escape(&filename)
+        ))
+        .unwrap()
+        .captures(&list)
+        .and_then(|groups| groups.get(0).map(|whole| whole.as_str().to_string()))
     });
     let payload = format!(
         "0:{{\"cars\":[{}],\"totalCount\":{total},\"totalPage\":6,\"currentPage\":0,\"__typename\":\"CarListResultSchema\"}}",
@@ -221,7 +243,10 @@ fn car_from_japan_pages_keep_a_few_real_records() {
             println!("  skipped a record without a usable key");
             continue;
         };
-        if kept.iter().any(|seen: &String| seen.contains(&format!("\"key\":\"{key}\""))) {
+        if kept
+            .iter()
+            .any(|seen: &String| seen.contains(&format!("\"key\":\"{key}\"")))
+        {
             continue;
         }
         kept.push(record);
@@ -259,7 +284,11 @@ fn yahoo_keeps_the_first_auctions_of_the_result_list() {
         listing["totalResultsAvailable"]
     );
     let listing = listing.as_object_mut().expect("listing object");
-    let items = listing.get_mut("items").expect("items").as_array_mut().expect("items");
+    let items = listing
+        .get_mut("items")
+        .expect("items")
+        .as_array_mut()
+        .expect("items");
     items.truncate(3);
     for item in items {
         println!(

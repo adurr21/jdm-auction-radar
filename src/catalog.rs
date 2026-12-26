@@ -60,11 +60,15 @@ impl Make {
     }
 
     /// Models that at least one of the given sources can search.
-    #[must_use]
-    pub fn models_on_sources<'a>(&'a self, source_keys: &'a [&'a str]) -> impl Iterator<Item = &'a Model> + 'a {
-        self.models
-            .iter()
-            .filter(move |model| source_keys.iter().any(|key| model.source_ids.contains_key(*key)))
+    pub fn models_on_sources<'a>(
+        &'a self,
+        source_keys: &'a [&'a str],
+    ) -> impl Iterator<Item = &'a Model> + 'a {
+        self.models.iter().filter(move |model| {
+            source_keys
+                .iter()
+                .any(|key| model.source_ids.contains_key(*key))
+        })
     }
 }
 
@@ -107,7 +111,6 @@ impl Model {
 /// Lower-case spellings of a model name used to recognise it in listing text.
 /// `Mark II` yields `mark ii`, `mark 2`, `markii` and `mark2`; `GT-R` yields
 /// `gt-r`, `gtr` and `gt r`; `Land Cruiser 70` yields `landcruiser 70`.
-#[must_use]
 pub fn spellings(name: &str) -> Vec<String> {
     fn digit(word: &str) -> &str {
         match word {
@@ -226,8 +229,12 @@ impl Catalog {
     /// Returns a description of the first problem found (bad identifiers,
     /// duplicate entries, empty names).
     pub fn from_toml(text: &str) -> Result<Self, CatalogError> {
-        let raw: RawCatalog = toml::from_str(text)
-            .map_err(|err| CatalogError(format!("the catalogue is not valid TOML: {}", err.message())))?;
+        let raw: RawCatalog = toml::from_str(text).map_err(|err| {
+            CatalogError(format!(
+                "the catalogue is not valid TOML: {}",
+                err.message()
+            ))
+        })?;
         Self::from_raw(raw.make)
     }
 
@@ -237,7 +244,10 @@ impl Catalog {
         for make in raw {
             check_id("make", &make.id, "catalogue")?;
             if make.name.trim().is_empty() {
-                return Err(CatalogError(format!("make `{}` has an empty name", make.id)));
+                return Err(CatalogError(format!(
+                    "make `{}` has an empty name",
+                    make.id
+                )));
             }
             if makes.iter().any(|other| other.id == make.id) {
                 return Err(CatalogError(format!("make `{}` is listed twice", make.id)));
@@ -281,7 +291,7 @@ impl Catalog {
                 });
             }
             // Discord menus are alphabetical, so the file's order does not matter.
-            models.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            models.sort_by_key(|a| a.name.to_lowercase());
 
             makes.push(Make {
                 id: make.id,
@@ -291,7 +301,7 @@ impl Catalog {
             });
         }
 
-        makes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        makes.sort_by_key(|a| a.name.to_lowercase());
         let make_index = makes
             .iter()
             .enumerate()
@@ -321,7 +331,9 @@ impl Catalog {
     /// A make by identifier.
     #[must_use]
     pub fn make(&self, make_id: &str) -> Option<&Make> {
-        self.make_index.get(make_id).map(|&position| &self.makes[position])
+        self.make_index
+            .get(make_id)
+            .map(|&position| &self.makes[position])
     }
 
     /// A make and one of its models.
@@ -363,13 +375,14 @@ impl Catalog {
 /// Upper-case words that are model codes rather than ordinary words, so
 /// [`display_from_upper`] leaves them alone.
 const CODE_WORDS: &[&str] = &[
-    "AMG", "AWD", "B4", "CP", "CS", "CT", "DI", "DOHC", "DX", "EK", "ES", "EV", "EX", "FJ", "FR", "FT",
-    "G", "GL", "GP", "GR", "GRMN", "GS", "GSR", "GT", "GTA", "GTF", "GTI", "GTL", "GTP", "GTS", "GTV",
-    "GX", "GXL", "HF", "HR", "HS", "II", "III", "ILX", "IS", "IV", "JB", "LBX", "LC", "LFA", "LHD", "LM",
-    "LS", "LT", "LX", "MDX", "MU", "NA", "NISMO", "NSX", "NX", "PHV", "PHEV", "R", "RDX", "RLX", "RM",
-    "RS", "RT", "RV", "RVR", "RX", "RZ", "S", "SC", "SI", "SOHC", "SP", "SPG", "SQ", "SR", "SS", "ST", "STI",
-    "SV", "SZ", "TD", "TL", "TLX", "TRD", "TS", "TSI", "TZ", "U", "UX", "V", "VI", "VIII", "VTEC", "VTI",
-    "WRC", "WRX", "XL", "XR", "XT", "XV", "XX", "Z", "ZS", "ZR", "ZX",
+    "AMG", "AWD", "B4", "CP", "CS", "CT", "DI", "DOHC", "DX", "EK", "ES", "EV", "EX", "FJ", "FR",
+    "FT", "G", "GL", "GP", "GR", "GRMN", "GS", "GSR", "GT", "GTA", "GTF", "GTI", "GTL", "GTP",
+    "GTS", "GTV", "GX", "GXL", "HF", "HR", "HS", "II", "III", "ILX", "IS", "IV", "JB", "LBX", "LC",
+    "LFA", "LHD", "LM", "LS", "LT", "LX", "MDX", "MU", "NA", "NISMO", "NSX", "NX", "PHV", "PHEV",
+    "R", "RDX", "RLX", "RM", "RS", "RT", "RV", "RVR", "RX", "RZ", "S", "SC", "SI", "SOHC", "SP",
+    "SPG", "SQ", "SR", "SS", "ST", "STI", "SV", "SZ", "TD", "TL", "TLX", "TRD", "TS", "TSI", "TZ",
+    "U", "UX", "V", "VI", "VIII", "VTEC", "VTI", "WRC", "WRX", "XL", "XR", "XT", "XV", "XX", "Z",
+    "ZS", "ZR", "ZX",
 ];
 
 /// Shortened words some sites use in model names, spelled out.
@@ -396,7 +409,9 @@ pub fn display_from_upper(name: &str) -> String {
     fn capitalize(word: &str) -> String {
         let mut chars = word.chars();
         match chars.next() {
-            Some(first) => first.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase(),
+            Some(first) => {
+                first.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase()
+            }
             None => String::new(),
         }
     }
@@ -471,11 +486,19 @@ source_ids = { goo_net = "SKYLINE_GT-R", car_sensor = "S001" }
     #[test]
     fn catalogues_parse_and_sort_alphabetically() {
         let catalog = Catalog::from_toml(sample()).expect("valid catalogue");
-        let names: Vec<&str> = catalog.makes().iter().map(|make| make.name.as_str()).collect();
+        let names: Vec<&str> = catalog
+            .makes()
+            .iter()
+            .map(|make| make.name.as_str())
+            .collect();
         assert_eq!(names, ["Nissan", "Toyota"]);
 
         let toyota = catalog.make("toyota").expect("toyota");
-        let names: Vec<&str> = toyota.models.iter().map(|model| model.name.as_str()).collect();
+        let names: Vec<&str> = toyota
+            .models
+            .iter()
+            .map(|model| model.name.as_str())
+            .collect();
         assert_eq!(names, ["Mark II", "Supra", "TRD 86"]);
     }
 
@@ -510,7 +533,7 @@ source_ids = { goo_net = "SKYLINE_GT-R", car_sensor = "S001" }
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].1.id, "gt-r");
 
-        assert!(catalog.search(None, "  ").iter().count() == 4);
+        assert!(catalog.search(None, "  ").len() == 4);
     }
 
     #[test]
@@ -523,7 +546,10 @@ source_ids = { goo_net = "SKYLINE_GT-R", car_sensor = "S001" }
     #[test]
     fn the_shipped_catalogue_is_valid_and_has_the_popular_jdm_models() {
         let catalog = Catalog::built_in();
-        assert!(catalog.makes().len() >= 15, "the shipped catalogue has the main makes");
+        assert!(
+            catalog.makes().len() >= 15,
+            "the shipped catalogue has the main makes"
+        );
         // (make, the model's name on Goo-net, the model's series on CARSENSOR)
         for (make_id, goo_net, car_sensor) in [
             ("toyota", "SUPRA", "S086"),
@@ -564,7 +590,9 @@ source_ids = { goo_net = "SKYLINE_GT-R", car_sensor = "S001" }
                 "{make_id} {goo_net} on Yahoo! Auctions"
             );
         }
-        let (_, supra) = catalog.model("toyota", "supra").expect("Toyota Supra is in the catalogue");
+        let (_, supra) = catalog
+            .model("toyota", "supra")
+            .expect("Toyota Supra is in the catalogue");
         assert_eq!(supra.name, "Supra");
         assert_eq!(supra.source_id("car_sensor"), Some("S086"));
         assert_eq!(supra.source_id("yahoo_auctions"), Some("スープラ"));

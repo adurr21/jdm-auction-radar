@@ -15,9 +15,7 @@ pub fn decode_js_string(text: &str) -> Option<String> {
             out.push(ch);
             continue;
         }
-        let Some(&escape) = chars.peek() else {
-            return None;
-        };
+        let escape = *chars.peek()?;
         match escape {
             '\n' => {
                 chars.next();
@@ -122,12 +120,12 @@ pub fn typed_objects(text: &str, type_name: &str) -> Vec<String> {
                 b'"' => in_string = true,
                 b'{' => stack.push(index),
                 b'}' => {
-                    if let Some(start) = stack.pop() {
-                        if index + 1 - start <= MAX_OBJECT_SIZE {
-                            let object = &text[start..=index];
-                            if object.contains(&marker) {
-                                out.push(object.to_string());
-                            }
+                    if let Some(start) = stack.pop()
+                        && index + 1 - start <= MAX_OBJECT_SIZE
+                    {
+                        let object = &text[start..=index];
+                        if object.contains(&marker) {
+                            out.push(object.to_string());
                         }
                     }
                 }
@@ -153,7 +151,10 @@ mod tests {
             decode_js_string("emoji \\ud83d\\ude00 pair"),
             Some("emoji 😀 pair".to_string())
         );
-        assert_eq!(decode_js_string("line\\\ncontinue"), Some("linecontinue".to_string()));
+        assert_eq!(
+            decode_js_string("line\\\ncontinue"),
+            Some("linecontinue".to_string())
+        );
         assert_eq!(decode_js_string("plain"), Some("plain".to_string()));
     }
 

@@ -1471,6 +1471,7 @@ dependencies = [
  "chrono",
  "clap",
  "fastrand",
+ "futures-util",
  "humantime",
  "poise",
  "regex-lite",
