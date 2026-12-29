@@ -290,7 +290,7 @@ source_ids = { car_from_japan = "coms" }
 [[make.model]]
 id = "copen"
 name = "Copen"
-source_ids = { car_from_japan = "copen", car_sensor = "S246", goo_net = "COPEN", yahoo_auctions = "コペン" }
+source_ids = { car_from_japan = "copen", car_sensor = "S246", goo_net = "COPEN", yahoo_auctions = "コペン GR" }
 
 [[make.model]]
 id = "corolla"
@@ -5245,11 +5245,6 @@ id = "xbee"
 name = "Xbee"
 source_ids = { car_from_japan = "xbee", car_sensor = "S056", goo_net = "XBEE", yahoo_auctions = "クロスビー" }
 
-[[make.model]]
-id = "model"
-name = "その他"
-source_ids = { car_from_japan = "その他" }
-
 [[make]]
 id = "daihatsu"
 name = "Daihatsu"
@@ -7149,19 +7144,10 @@ name = "80"
 source_ids = { car_sensor = "S004", goo_net = "80", yahoo_auctions = "80" }
 
 [[make.model]]
-id = "81"
-name = "81"
-source_ids = { car_sensor = "S012", yahoo_auctions = "90" }
-
-[[make.model]]
-id = "82"
-name = "82"
-source_ids = { car_sensor = "S018", yahoo_auctions = "S6" }
-
-[[make.model]]
 id = "90"
 name = "90"
-source_ids = { goo_net = "90" }
+aliases = ["81"]
+source_ids = { car_sensor = "S012", goo_net = "90", yahoo_auctions = "90" }
 
 [[make.model]]
 id = "a1"
@@ -7561,7 +7547,8 @@ source_ids = { car_from_japan = "s5-sportback", car_sensor = "S051", goo_net = "
 [[make.model]]
 id = "s6"
 name = "S6"
-source_ids = { car_from_japan = "s6", goo_net = "S6" }
+aliases = ["82"]
+source_ids = { car_from_japan = "s6", car_sensor = "S018", goo_net = "S6", yahoo_auctions = "S6" }
 
 [[make.model]]
 id = "s6_sportback_e_tron"

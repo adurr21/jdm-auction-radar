@@ -647,6 +647,28 @@ source_ids = { goo_net = "SKYLINE_GT-R", car_sensor = "S001" }
     }
 
     #[test]
+    fn entries_with_misleading_names_are_corrected() {
+        let catalog = Catalog::built_in();
+        for (old_id, name, car_sensor) in [("81", "90", "S012"), ("82", "S6", "S018")] {
+            let (_, model) = catalog.model("audi", old_id).expect("the old identifier");
+            assert_eq!(model.name, name);
+            assert_eq!(model.source_id("car_sensor"), Some(car_sensor));
+        }
+        let copen = |make| {
+            let (_, model) = catalog.model(make, "copen").expect("copen");
+            model.source_id("yahoo_auctions").map(str::to_string)
+        };
+        assert_ne!(copen("toyota"), copen("daihatsu"));
+        assert!(
+            catalog
+                .makes()
+                .iter()
+                .all(|make| make.models.iter().all(|model| model.name != "その他")),
+            "`other` is not a model"
+        );
+    }
+
+    #[test]
     fn spellings_cover_the_ways_sites_write_a_model() {
         assert_eq!(
             spellings("Mark II"),

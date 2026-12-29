@@ -306,7 +306,7 @@ pub fn join_key(slug: &str, make_id: &str) -> String {
 /// Whether a site's entry stands for "everything else" rather than a model.
 #[must_use]
 pub fn is_other(model: &SiteModel) -> bool {
-    let is_other_word = |word: &str| word == "other" || word == "others";
+    let is_other_word = |word: &str| matches!(word, "other" | "others" | "その他");
     model
         .id
         .to_lowercase()
@@ -739,6 +739,7 @@ mod tests {
         };
         assert!(is_other(&other("TOYOTA_OTHER", "OTHER")));
         assert!(is_other(&other("toyota-others", "Others")));
+        assert!(is_other(&other("その他", "その他")));
         assert!(!is_other(&other("LAND_CRUISER_70", "LAND CRUISER 70")));
         assert!(!is_other(&other("Another", "SOME")));
     }

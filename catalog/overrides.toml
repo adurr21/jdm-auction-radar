@@ -410,3 +410,27 @@ car_from_japan = "vento"
 make = "porsche"
 name = "911 Cabriolet"
 car_sensor = "S002"
+
+# CARSENSOR's addresses give these two the numbers of older body types.
+[[fix]]
+make = "audi"
+name = "90"
+goo_net = "90"
+car_sensor = "S012"
+
+[[fix]]
+make = "audi"
+name = "S6"
+goo_net = "S6"
+car_sensor = "S018"
+car_from_japan = "s6"
+
+# Toyota sells only the GR Sport version of the Daihatsu Copen. The plain name
+# finds every Copen.
+[[fix]]
+make = "toyota"
+name = "Copen"
+goo_net = "COPEN"
+car_sensor = "S246"
+car_from_japan = "copen"
+yahoo_auctions = "コペン GR"
